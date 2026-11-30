@@ -1,0 +1,179 @@
+{
+  "schemaVersion": 4,
+  "date": "2026-11-26",
+  "publication": "original_study",
+  "edition": "daily-study",
+  "headline": "2026-11-26 · 분산 함께 읽기",
+  "summary": "시장 자료는 확인된 항목만, 경제 공부는 한 가지씩.",
+  "indices": [
+    {
+      "id": "kospi",
+      "name": "KOSPI",
+      "region": "kr",
+      "asOf": "2026-11-26",
+      "previousAsOf": "2026-11-25",
+      "close": 4711.21,
+      "changePct": 0.29,
+      "source": "https://finance.yahoo.com/quote/%5EKS11/history/",
+      "sourceName": "Yahoo Finance",
+      "closeAt": "2026-11-26T06:30:00+00:00",
+      "collectedAt": "2026-11-27T04:33:09.073750+00:00",
+      "verified": true,
+      "verificationSource": "https://finance.naver.com/sise/sise_index_day.naver?code=KOSPI",
+      "verificationSourceName": "네이버 금융",
+      "verifiedAt": "2026-11-27T04:33:09.874257+00:00"
+    },
+    {
+      "id": "kosdaq",
+      "name": "KOSDAQ",
+      "region": "kr",
+      "asOf": "2026-11-26",
+      "previousAsOf": "2026-11-25",
+      "close": 655.71,
+      "changePct": 0.78,
+      "source": "https://finance.yahoo.com/quote/%5EKQ11/history/",
+      "sourceName": "Yahoo Finance",
+      "closeAt": "2026-11-26T06:30:00+00:00",
+      "collectedAt": "2026-11-27T04:33:09.956966+00:00",
+      "verified": true,
+      "verificationSource": "https://finance.naver.com/sise/sise_index_day.naver?code=KOSDAQ",
+      "verificationSourceName": "네이버 금융",
+      "verifiedAt": "2026-11-27T04:33:10.488103+00:00"
+    },
+    {
+      "id": "sp500",
+      "name": "S&P 500",
+      "region": "us",
+      "asOf": "2026-11-25",
+      "previousAsOf": "2026-11-24",
+      "close": 7182.78,
+      "changePct": -0.25,
+      "source": "https://finance.yahoo.com/quote/%5EGSPC/history/",
+      "sourceName": "Yahoo Finance",
+      "closeAt": "2026-11-25T21:00:00+00:00",
+      "collectedAt": "2026-11-26T04:38:12.036023+00:00",
+      "verified": false,
+      "validated": true,
+      "verificationStatus": "pending"
+    },
+    {
+      "id": "nasdaq",
+      "name": "NASDAQ",
+      "region": "us",
+      "asOf": "2026-11-25",
+      "previousAsOf": "2026-11-24",
+      "close": 23585.8,
+      "changePct": -0.62,
+      "source": "https://finance.yahoo.com/quote/%5EIXIC/history/",
+      "sourceName": "Yahoo Finance",
+      "closeAt": "2026-11-25T21:00:00+00:00",
+      "collectedAt": "2026-11-26T04:38:52.261395+00:00",
+      "verified": false,
+      "validated": true,
+      "verificationStatus": "pending"
+    }
+  ],
+  "distribution": [],
+  "issues": [],
+  "lesson": {
+    "term": "분산",
+    "explanation": "여러 대상에 나누면 한 대상의 변화에만 결과가 좌우되는 정도를 줄일 수 있습니다. 손실 가능성이 없어지는 것은 아닙니다.",
+    "example": "이름이 다른 펀드라도 담고 있는 기업이 비슷할 수 있습니다. 이름보다 구성 내용을 살펴보면 분산의 의미가 더 잘 보입니다.",
+    "question": "분산에 대한 설명 중 알맞은 것은?",
+    "options": [
+      "손실을 완전히 없앤다",
+      "특정 대상에 대한 집중을 줄인다",
+      "상품 이름만 다르면 충분하다"
+    ],
+    "answer": 1,
+    "why": "분산은 집중을 줄이는 방법이며 손실을 없애는 보장은 아닙니다.",
+    "source": "https://www.investor.gov/introduction-investing"
+  },
+  "section02": {
+    "status": "ready",
+    "issues": [
+      {
+        "topic": "production_capacity",
+        "title": "에쓰오일, 울산 샤힌 석유화학 설비 준공",
+        "source": "https://magazine.hankyung.com/business/article/202611261573b",
+        "sourceName": "한경비즈니스",
+        "publishedAt": "2026-11-26T10:14:00+09:00",
+        "verified": true,
+        "fact": "에쓰오일과 아람코는 11월 25일 샤힌 프로젝트 준공식을 열었습니다. 아람코는 이 설비가 연간 석유화학제품 생산능력을 약 320만 톤 늘릴 것으로 보고, 시운전 후 2027년 상업 가동을 계획하고 있습니다.",
+        "interpretation": "증설로 에쓰오일의 석유화학 사업이 커질 여지가 있습니다. 실제 수익에 미치는 영향은 가동률과 제품 판매가격, 원료비를 함께 봐야 판단할 수 있습니다.",
+        "study": "준공과 상업 가동의 시점을 구분하고, 생산능력과 실제 생산량을 비교해 보세요.",
+        "eventId": "s-oil-shaheen-inauguration-20261125",
+        "region": "kr"
+      }
+    ],
+    "concept": {
+      "term": "생산능력과 가동률",
+      "meaning": "생산능력은 설비가 일정 기간에 만들 수 있는 양입니다. 가동률은 그 능력을 실제 생산에 얼마나 활용했는지 보여 줍니다.",
+      "connection": "샤힌 설비가 상업 가동에 들어가면 실제 생산량, 판매량, 원료비를 함께 확인해 보세요.",
+      "application": "에쓰오일과 아람코는 11월 25일 샤힌 프로젝트 준공식을 열었습니다. 아람코는 이 설비가 연간 석유화학제품 생산능력을 약 320만 톤 늘릴 것으로 보고, 시운전 후 2027년 상업 가동을 계획하고 있습니다."
+    },
+    "window": {
+      "after": "2026-11-25T18:30:00+09:00",
+      "through": "2026-11-26T18:30:00+09:00"
+    },
+    "outcomes": {
+      "policy": "no_candidate",
+      "prices": "error",
+      "jobs": "error",
+      "reviewed_articles": "selected"
+    },
+    "firstCutoff": "2026-11-26T17:07:00+09:00",
+    "addedAt": "2026-11-30T10:14:30.841331+00:00"
+  },
+  "marketStatus": [
+    {
+      "id": "kospi",
+      "name": "KOSPI",
+      "region": "kr",
+      "collection": "complete",
+      "crossCheck": "passed",
+      "expectedCloseAt": "2026-11-26T06:30:00+00:00",
+      "expectedAsOf": "2026-11-26",
+      "status": "verified",
+      "message": "확정 종가 · 교차 검증 완료"
+    },
+    {
+      "id": "kosdaq",
+      "name": "KOSDAQ",
+      "region": "kr",
+      "collection": "complete",
+      "crossCheck": "passed",
+      "expectedCloseAt": "2026-11-26T06:30:00+00:00",
+      "expectedAsOf": "2026-11-26",
+      "status": "verified",
+      "message": "확정 종가 · 교차 검증 완료"
+    },
+    {
+      "id": "sp500",
+      "name": "S&P 500",
+      "region": "us",
+      "collection": "partial",
+      "crossCheck": "pending",
+      "expectedCloseAt": "2026-11-25T21:00:00+00:00",
+      "expectedAsOf": "2026-11-25",
+      "status": "single_source",
+      "message": "교차 검증 전",
+      "verificationReason": "provider_error"
+    },
+    {
+      "id": "nasdaq",
+      "name": "NASDAQ",
+      "region": "us",
+      "collection": "partial",
+      "crossCheck": "pending",
+      "expectedCloseAt": "2026-11-25T21:00:00+00:00",
+      "expectedAsOf": "2026-11-25",
+      "status": "single_source",
+      "message": "교차 검증 전",
+      "verificationReason": "provider_error"
+    }
+  ],
+  "firstPublishedAt": "2026-11-26T18:23:08.824689+00:00",
+  "closeSupplementedAt": "2026-11-27T04:33:06.083933+00:00",
+  "revision": 2
+}
