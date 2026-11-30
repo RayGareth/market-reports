@@ -9,7 +9,8 @@ from unittest.mock import patch
 
 from scripts.build_public_reports import build, validate
 from scripts.refresh_public_market import prepare_section02
-from scripts.section02_news import SOURCES, collect, policy_rate, release_fact
+from scripts.reviewed_news import collect_reviewed
+from scripts.section02_news import BOK_FEED, SOURCES, collect, editorial_candidates, policy_rate, release_fact
 
 DAY = date(2026, 11, 12)
 CUTOFF = datetime.fromisoformat("2026-11-12T18:00:00+09:00")
@@ -34,6 +35,37 @@ def feed(url):
 
 
 class Section02Tests(unittest.TestCase):
+    def test_rss_candidates_require_review_before_selection(self):
+        urls = {"www.yna.co.kr": "https://www.yna.co.kr/view/AKR20261112123456789",
+                "www.mk.co.kr": "https://www.mk.co.kr/news/business/12345678"}
+
+        def fetch(url):
+            if url == BOK_FEED:
+                raise TimeoutError()
+            source = urls[url.split("/")[2]]
+            return (f"<rss><channel><item><title>설비 준공</title><link>{source}?utm_source=rss</link>"
+                    "<pubDate>Thu, 12 Nov 2026 17:00:00 +09:00</pubDate>"
+                    "<description>Article body</description></item></channel></rss>")
+
+        result = editorial_candidates(AFTER, CUTOFF, fetch=fetch)
+        drafts = result["reviewDrafts"]
+        self.assertEqual({row["source"] for row in drafts}, set(urls.values()))
+        self.assertEqual(len(drafts), 2)
+        self.assertEqual(result["outcomes"][BOK_FEED], "timeout")
+        self.assertNotIn("Article body", json.dumps(drafts))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reviewed.json"
+            row = drafts[0]
+            row.update(topic="production_capacity", eventId="synthetic-plant", fact="준공 사실",
+                       interpretation="시장 해석", study="학습 내용", outlook="회사 전망")
+            path.write_text(json.dumps(drafts))
+            self.assertEqual(collect_reviewed(AFTER, CUTOFF, (), path)[0], [])
+            row["verified"] = True
+            path.write_text(json.dumps(drafts))
+            selected, _ = collect_reviewed(AFTER, CUTOFF, (), path)
+            self.assertEqual([item["outlook"] for item in selected], ["회사 전망"])
+            self.assertEqual(collect_reviewed(AFTER, CUTOFF, ("event:synthetic-plant",), path)[0], [])
+
     def test_release_window_and_concept(self):
         selection = collect(AFTER, CUTOFF, fetch=feed)
         self.assertEqual(selection["status"], "ready")

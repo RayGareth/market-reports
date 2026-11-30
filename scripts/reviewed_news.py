@@ -7,11 +7,27 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 PUBLISHERS = {"050": "한경비즈니스", "079": "노컷뉴스"}
+SHAHEEN_EVENT = "s-oil-shaheen-inauguration-20261125"
+EDITORIAL_FEEDS = {
+    "연합뉴스": ("www.yna.co.kr", r"/view/AKR\d{17}", ("market.xml", "industry.xml")),
+    "매일경제": ("www.mk.co.kr", r"/news/(?:economy|business|stock)/\d+(?:/)?",
+              ("50200011/", "50100032/")),
+}
+
+
+def editorial_feed_url(publisher, url):
+    host, path, _ = EDITORIAL_FEEDS[publisher]
+    parts = urlsplit(url)
+    if parts.scheme == "https" and parts.netloc == host and re.fullmatch(path, parts.path):
+        return parts._replace(path=parts.path.rstrip("/"), query="", fragment="").geturl()
+    return None
+
+
 LESSONS = {
     "production_capacity": (
         "생산능력과 가동률",
         "생산능력은 설비가 일정 기간에 만들 수 있는 양입니다. 가동률은 그 능력을 실제 생산에 얼마나 활용했는지 보여 줍니다.",
-        "샤힌 설비가 상업 가동에 들어가면 실제 생산량, 판매량, 원료비를 함께 확인해 보세요.",
+        "상업 가동 이후의 실제 생산량과 설비의 생산능력을 같은 기간 기준으로 비교해 보세요.",
         "설비 증설은 생산 여력을 늘리며, 수익성은 제품 가격과 비용, 가동률에 따라 달라질 수 있습니다.",
         "준공일, 상업 가동일, 실제 판매 실적을 구분해 보세요.",
     ),
@@ -39,7 +55,7 @@ LESSONS = {
 }
 QUESTIONS = {
     "production_capacity": (
-        "샤힌 프로젝트 준공만으로 설비가 최대 생산량을 기록했다고 볼 수 있을까요?",
+        "새 설비의 준공만으로 최대 생산량을 기록했다고 볼 수 있을까요?",
         "실제 생산량은 가동 이후의 생산 실적으로 확인합니다. 준공은 설비 건설이 끝난 단계이고 가동률은 생산능력 대비 실제 생산량을 보여 줍니다.",
     ),
     "global_sentiment": (
@@ -57,6 +73,12 @@ QUESTIONS = {
 }
 
 
+def learning_connection(item, connection):
+    if item.get("eventId") == SHAHEEN_EVENT and item["topic"] == "production_capacity":
+        return "샤힌 설비가 상업 가동에 들어가면 실제 생산량, 판매량, 원료비를 함께 확인해 보세요."
+    return connection
+
+
 def editorial_article(item):
     """Validate the fields shared by selection and manuscript validation."""
     try:
@@ -68,6 +90,9 @@ def editorial_article(item):
         if (parts.netloc == "magazine.hankyung.com"
                 and re.fullmatch(r"/business/article/\d{12}b", parts.path)):
             publisher = PUBLISHERS["050"]
+        source_name = item["sourceName"]
+        if source_name in EDITORIAL_FEEDS and editorial_feed_url(source_name, item["source"]) == item["source"]:
+            publisher = source_name
         published = datetime.fromisoformat(item["publishedAt"])
         observed = datetime.fromisoformat(item["observedAt"]) if "observedAt" in item else None
         return (
@@ -78,6 +103,7 @@ def editorial_article(item):
             and item["verified"] is True and published.utcoffset() is not None
             and (observed is None or observed.utcoffset() is not None and observed <= published)
             and (item["topic"] != "market_links" or observed is not None)
+            and ("outlook" not in item or isinstance(item["outlook"], str) and item["outlook"].strip())
             and all(isinstance(item.get(key), str) and item[key].strip()
                     for key in ("title", "fact", "interpretation", "study"))
         )
@@ -112,7 +138,7 @@ def collect_reviewed(after, cutoff, seen, path):
             outcomes.add("duplicate")
             continue
         fields = ("topic", "title", "source", "sourceName", "publishedAt", "verified",
-                  "fact", "interpretation", "study", "eventId", "region", "observedAt")
+                  "fact", "interpretation", "study", "eventId", "region", "observedAt", "outlook")
         priority = item.get("priority", 1)
         if type(priority) is not int or priority not in (1, 2, 3):
             outcomes.add("validation_failed")

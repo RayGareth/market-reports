@@ -308,10 +308,13 @@ def generate(doc, audience='public'):
     for item in linked_issues:
         topic = item['topic']
         term, meaning, connection, _, _ = (NEWS_LESSONS | reviewed_news.LESSONS)[topic]
+        connection = reviewed_news.learning_connection(item, connection)
+        question, answer = questions[topic]
+        if topic == 'production_capacity' and item.get('eventId') == reviewed_news.SHAHEEN_EVENT:
+            question = '샤힌 프로젝트 준공만으로 설비가 최대 생산량을 기록했다고 볼 수 있을까요?'
         study += (f'<div class="reading-item"><h3>{esc(term)}</h3><p>{esc(meaning)}</p>'
                   f'<p>발표 사례 · {esc(item["fact"])}</p><p>{esc(connection)}</p>'
                   f'<a href="{esc(item["source"])}">{esc(item["sourceName"])} 원문 ↗</a></div>')
-        question, answer = questions[topic]
         quiz += (f'<div class="reading-item"><h3>{esc(question)}</h3><details>'
                  f'<summary>정답과 해설 보기</summary><p>{esc(answer)} {esc(connection)}</p></details></div>')
     sections = ''.join('<section><div class="eyebrow">SECTION %02d</div><h2>%s</h2>%s</section>' % (i + 1, TITLES[i], body) for i, body in enumerate([overview, issues, study, quiz]))
@@ -337,9 +340,10 @@ def render_official_news(news):
     cards = []
     for item in news['issues']:
         published = datetime.fromisoformat(item['publishedAt']).astimezone(KST)
+        fields = [('확인된 사실', 'fact'), ('시장과 연결해 보기', 'interpretation'),
+                  ('전망', 'outlook'), ('공부 포인트', 'study')]
         details = ''.join('<b class="fact-label">' + label + '</b><p>' + esc(item[key]) + '</p>'
-                          for label, key in [('확인된 사실', 'fact'), ('시장과 연결해 보기', 'interpretation'),
-                                             ('공부 포인트', 'study')])
+                          for label, key in fields if key in item)
         observed = ''
         if 'observedAt' in item:
             at = datetime.fromisoformat(item['observedAt']).astimezone(KST)
