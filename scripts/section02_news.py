@@ -164,6 +164,61 @@ def domestic_release_candidates(after, cutoff, fetch=download):
                   reverse=True)[:8]
 
 
+def editorial_candidates(after, cutoff, fetch=download):
+    """Prepare unverified review inputs from public RSS metadata."""
+    feeds = [(publisher, f"https://{host}/rss/{suffix}")
+             for publisher, (host, _, suffixes) in reviewed_news.EDITORIAL_FEEDS.items()
+             for suffix in suffixes]
+
+    def read(feed):
+        publisher, url = feed
+        try:
+            channel = parse_feed(fetch(url)).find("channel")
+            if channel is None:
+                raise ValueError("Expected an RSS channel")
+        except TimeoutError:
+            return url, "timeout", []
+        except (OSError, ValueError, ElementTree.ParseError):
+            return url, "error", []
+
+        rows = []
+        for item in channel.findall("item"):
+            try:
+                source = reviewed_news.editorial_feed_url(publisher, item.findtext("link", "").strip())
+                # Some feeds use an ISO-style offset in the RSS publication date.
+                stamp = re.sub(r"([+-]\d{2}):(\d{2})$", r"\1\2", item.findtext("pubDate", "").strip())
+                published = parsedate_to_datetime(stamp)
+            except (TypeError, ValueError):
+                continue
+            title = plain(item.findtext("title", ""))
+            if source and title and in_window(published, after, cutoff):
+                rows.append({"title": title, "source": source, "sourceName": publisher,
+                             "publishedAt": published.astimezone(KST).isoformat(),
+                             "region": "kr", "priority": 1, "topic": "", "eventId": "",
+                             "fact": "", "interpretation": "", "study": "", "verified": False})
+        return url, "ok" if rows else "no_candidate", rows
+
+    with ThreadPoolExecutor(max_workers=len(feeds)) as pool:
+        results = list(pool.map(read, feeds))
+    by_publisher = {publisher: {} for publisher in reviewed_news.EDITORIAL_FEEDS}
+    for _, _, rows in results:
+        for candidate in rows:
+            by_publisher[candidate["sourceName"]].setdefault(candidate["source"], candidate)
+    candidates = [row for rows in by_publisher.values()
+                  for row in sorted(rows.values(), key=lambda row: row["publishedAt"], reverse=True)[:8]]
+    outcomes = {url: outcome for url, outcome, _ in results}
+    try:
+        official = domestic_release_candidates(after, cutoff, fetch)
+        outcomes[BOK_FEED] = "ok" if official else "no_candidate"
+    except TimeoutError:
+        official = []
+        outcomes[BOK_FEED] = "timeout"
+    except (OSError, ValueError, ElementTree.ParseError):
+        official = []
+        outcomes[BOK_FEED] = "error"
+    return {"reviewDrafts": candidates, "bankOfKoreaReleases": official, "outcomes": outcomes}
+
+
 def candidates(topic, after, cutoff, seen, fetch, outcomes):
     outcomes[topic] = "no_candidate"
     feed_url, publisher, _ = SOURCES[topic]
@@ -256,7 +311,8 @@ def collect(after, cutoff, seen=(), fetch=download, reviewed_path=None):
     concept = first.get("concept")
     if concept is None:
         term, meaning, connection, _, _ = reviewed_news.LESSONS[first["topic"]]
-        concept = {"term": term, "meaning": meaning, "connection": connection,
+        concept = {"term": term, "meaning": meaning,
+                   "connection": reviewed_news.learning_connection(first, connection),
                    "application": first["fact"]}
     for item in issues:
         item.pop("concept", None)
@@ -268,11 +324,14 @@ if __name__ == "__main__":
     parser.add_argument("after", type=datetime.fromisoformat, nargs="?")
     parser.add_argument("through", type=datetime.fromisoformat, nargs="?")
     parser.add_argument("seen", nargs="*", help=argparse.SUPPRESS)
-    parser.add_argument("--domestic-candidates", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--domestic-candidates", action="store_true")
+    mode.add_argument("--editorial-candidates", action="store_true")
     args = parser.parse_args()
-    if args.domestic_candidates:
+    if args.domestic_candidates or args.editorial_candidates:
         cutoff = datetime.now(KST)
-        items = domestic_release_candidates(cutoff - timedelta(days=4), cutoff)
+        candidate_collector = editorial_candidates if args.editorial_candidates else domestic_release_candidates
+        items = candidate_collector(cutoff - timedelta(days=4), cutoff)
         print(json.dumps(items, ensure_ascii=False, indent=2))
     else:
         if args.after is None or args.through is None:
