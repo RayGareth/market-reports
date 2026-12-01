@@ -14,8 +14,9 @@ from xml.etree import ElementTree
 from zoneinfo import ZoneInfo
 
 if __package__:
-    from . import reviewed_news
+    from . import news_learning, reviewed_news
 else:
+    import news_learning
     import reviewed_news
 
 KST = ZoneInfo("Asia/Seoul")
@@ -216,7 +217,23 @@ def editorial_candidates(after, cutoff, fetch=download):
     except (OSError, ValueError, ElementTree.ParseError):
         official = []
         outcomes[BOK_FEED] = "error"
-    return {"reviewDrafts": candidates, "bankOfKoreaReleases": official, "outcomes": outcomes}
+    # Suggest a small shortlist using headline metadata only. Editorial verification
+    # and any copy for the public report remain separate from this ranking.
+    keywords = ("코스피", "코스닥", "수출", "수주", "금리", "물류", "반도체", "투자", "공시", "실적", "생산")
+    day = cutoff.astimezone(KST).date()
+    end = min(cutoff, datetime.combine(day, LAST_SLOT, KST))
+
+    def score(row):
+        return sum(word in row["title"] for word in keywords), row["publishedAt"]
+
+    current = [row for row in candidates
+               if datetime.combine(day, time.min, KST) <= datetime.fromisoformat(row["publishedAt"]) <= end]
+    ranked = sorted((row for row in current if score(row)[0]), key=score, reverse=True)
+    suggested = {}
+    for row in ranked:
+        suggested.setdefault(row["sourceName"], row["source"])
+    return {"reviewDrafts": candidates, "suggestedSources": list(suggested.values())[:2],
+            "bankOfKoreaReleases": official, "outcomes": outcomes}
 
 
 def candidates(topic, after, cutoff, seen, fetch, outcomes):
@@ -268,7 +285,7 @@ def candidates(topic, after, cutoff, seen, fetch, outcomes):
     return []
 
 
-def collect(after, cutoff, seen=(), fetch=download, reviewed_path=None):
+def collect(after, cutoff, seen=(), fetch=download, reviewed_path=None, require_learning=False):
     window = {"after": after.isoformat(), "through": cutoff.isoformat()}
 
     outcomes = {}
@@ -286,14 +303,29 @@ def collect(after, cutoff, seen=(), fetch=download, reviewed_path=None):
     # Dict order gives priority to a policy decision, then prices and jobs.
     with ThreadPoolExecutor(max_workers=len(SOURCES)) as pool:
         official = [item for batch in pool.map(read, SOURCES) for item in batch]
-    articles, result = (reviewed_news.collect_reviewed(after, cutoff, seen, reviewed_path)
+    articles, result = (reviewed_news.collect_reviewed(after, cutoff, seen, reviewed_path, require_learning)
                         if reviewed_path else ([], "no_candidate"))
+    if require_learning:
+        for item in official:
+            concept = item["concept"]
+            item["learning"] = news_learning.official_bundle(
+                item["topic"], concept["term"], concept["meaning"], concept["connection"], item["fact"],
+                datetime.fromisoformat(item["publishedAt"]).astimezone(KST))
+    else:
+        articles = [item for item in articles if item["topic"] in reviewed_news.LESSONS]
     issues, topics, events, urls = [], set(), set(), set()
     domestic = [item for item in articles if item["region"] == "kr"]
     overseas = [item for item in articles if item["region"] == "overseas"]
     for item in domestic + overseas + official:
+        if require_learning:
+            bundle = item["learning"]
+            quizzes = [quiz for quiz in bundle["quizzes"]
+                       if f'question:{news_learning.normalized(quiz["question"])}' not in seen]
+            if not quizzes:
+                continue
+            item = dict(item, learning=dict(bundle, quizzes=quizzes))
         event = item.get("eventId")
-        if item["topic"] in topics or event in events or item["source"] in urls:
+        if (not require_learning and item["topic"] in topics) or event in events or item["source"] in urls:
             continue
         issues.append(item)
         topics.add(item["topic"])
@@ -309,6 +341,9 @@ def collect(after, cutoff, seen=(), fetch=download, reviewed_path=None):
         return {"status": "pending", "issues": [], "window": window, "outcomes": outcomes}
     first = issues[0]
     concept = first.get("concept")
+    if concept is None and "learning" in first:
+        lesson = first["learning"]["lessons"][0]
+        concept = {**lesson, "application": lesson["example"]}
     if concept is None:
         term, meaning, connection, _, _ = reviewed_news.LESSONS[first["topic"]]
         concept = {"term": term, "meaning": meaning,
@@ -327,6 +362,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--domestic-candidates", action="store_true")
     mode.add_argument("--editorial-candidates", action="store_true")
+    parser.add_argument("--news-learning", action="store_true")
     args = parser.parse_args()
     if args.domestic_candidates or args.editorial_candidates:
         cutoff = datetime.now(KST)
@@ -337,5 +373,5 @@ if __name__ == "__main__":
         if args.after is None or args.through is None:
             parser.error("after and through are required for report selection")
         reviewed = Path(__file__).resolve().parents[1] / "config/reviewed-economic-news.json"
-        print(json.dumps(collect(args.after, args.through, args.seen, reviewed_path=reviewed),
+        print(json.dumps(collect(args.after, args.through, args.seen, reviewed_path=reviewed, require_learning=args.news_learning),
                          ensure_ascii=True))

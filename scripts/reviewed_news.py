@@ -6,6 +6,11 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
+if __package__:
+    from . import news_learning
+else:
+    import news_learning
+
 PUBLISHERS = {"050": "한경비즈니스", "079": "노컷뉴스"}
 SHAHEEN_EVENT = "s-oil-shaheen-inauguration-20261125"
 EDITORIAL_FEEDS = {
@@ -98,7 +103,13 @@ def editorial_article(item):
         return (
             parts.scheme == "https" and not parts.query and not parts.fragment
             and publisher is not None and publisher == item["sourceName"]
-            and item["topic"] in LESSONS and item["region"] in {"kr", "overseas"}
+            and (item["topic"] in LESSONS or "learning" in item
+                 and re.fullmatch(r"[a-z][a-z0-9_]{0,59}", item["topic"]) is not None)
+            and ("learning" not in item or news_learning.valid(item["learning"]))
+            and ("marketStage" not in item or observed is not None
+                 and item["marketStage"] in {"intraday", "close"})
+            and ("reference" not in item or public_reference(item["reference"]))
+            and item["region"] in {"kr", "overseas"}
             and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", item["eventId"]) is not None
             and item["verified"] is True and published.utcoffset() is not None
             and (observed is None or observed.utcoffset() is not None and observed <= published)
@@ -111,7 +122,16 @@ def editorial_article(item):
         return False
 
 
-def collect_reviewed(after, cutoff, seen, path):
+def public_reference(reference):
+    try:
+        parts = urlsplit(reference["url"])
+        return (parts.scheme == "https" and bool(parts.hostname) and not parts.username
+                and not parts.password and bool(reference["name"].strip()))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
+def collect_reviewed(after, cutoff, seen, path, require_learning=False):
     try:
         with Path(path).open(encoding="utf-8") as source:
             rows = json.load(source)
@@ -137,14 +157,17 @@ def collect_reviewed(after, cutoff, seen, path):
         if item["source"] in seen or f'event:{item["eventId"]}' in seen:
             outcomes.add("duplicate")
             continue
+        if require_learning and not item.get("learning"):
+            outcomes.add("missing_learning")
+            continue
         fields = ("topic", "title", "source", "sourceName", "publishedAt", "verified",
-                  "fact", "interpretation", "study", "eventId", "region", "observedAt", "outlook")
+                  "fact", "interpretation", "study", "eventId", "region", "observedAt", "outlook", "learning", "reference", "marketStage")
         priority = item.get("priority", 1)
         if type(priority) is not int or priority not in (1, 2, 3):
             outcomes.add("validation_failed")
             continue
         issues.append((priority, {key: item[key] for key in fields if key in item}))
-    outcome = next((status for status in ("validation_failed", "duplicate", "outside_window")
+    outcome = next((status for status in ("validation_failed", "duplicate", "missing_learning", "outside_window")
                     if status in outcomes), "no_candidate")
     issues.sort(key=lambda entry: (entry[1]["region"] != "kr", -entry[0],
                 -datetime.fromisoformat(entry[1]["publishedAt"]).timestamp(), entry[1]["source"]))
