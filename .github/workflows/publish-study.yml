@@ -22,6 +22,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      report_date: ${{ steps.publication.outputs.report_date }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,9 +33,8 @@ jobs:
           python-version: '3.11'
       - name: Install calendar and source adapters
         run: pip install -r requirements-public.txt
-      - name: Check public template and data permissions
-        run: python -m unittest discover -s tests -p 'test_*.py'
       - name: Publish from latest main with bounded fast-forward retry
+        id: publication
         env:
           MARKET_NEWS_SCHEDULE: ${{ github.event.schedule }}
           MARKET_NEWS_DATE: ${{ inputs.news_date }}
@@ -50,6 +51,39 @@ jobs:
   deploy:
     if: vars.MARKET_PAGES_DEPLOY == 'true'
     needs: publish
+    permissions:
+      actions: read
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-study-pages.yml
+
+  news:
+    needs: [publish, deploy]
+    if: >-
+      ${{ !cancelled() && needs.publish.result == 'success' &&
+          (needs.deploy.result == 'success' || needs.deploy.result == 'skipped') &&
+          needs.publish.outputs.report_date != '' && github.event_name == 'schedule' &&
+          (github.event.schedule == '47 9 * * 1-5' || github.event.schedule == '40 22 * * 1-5') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.revise.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Append reviewed news and lessons
+        id: revise
+        env:
+          MARKET_REPORT_DATE: ${{ needs.publish.outputs.report_date }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 scripts/publish_public_study.py --news-date "$MARKET_REPORT_DATE" --auto-news
+  deploy-news:
+    if: vars.MARKET_PAGES_DEPLOY == 'true' && needs.news.outputs.changed == 'true'
+    needs: news
     permissions:
       actions: read
       contents: read

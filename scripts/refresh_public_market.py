@@ -2,7 +2,6 @@
 """Update one regional dashboard snapshot, optionally creating the daily study."""
 import argparse
 import json
-import os
 import subprocess
 import sys
 from datetime import date, datetime, time, timedelta, timezone
@@ -10,12 +9,14 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 try:
+    from . import news_learning
     from .build_public_reports import build, make_doc, validate
-    from .section02_news import EVENING_SLOTS, KST, LAST_SLOT
+    from .section02_news import KST, LAST_SLOT
     from .market_close import INSTRUMENTS, MESSAGES, collect_region, session_close
 except ImportError:
+    import news_learning
     from build_public_reports import build, make_doc, validate
-    from section02_news import EVENING_SLOTS, KST, LAST_SLOT
+    from section02_news import KST, LAST_SLOT
     from market_close import INSTRUMENTS, MESSAGES, collect_region, session_close
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,7 +73,7 @@ def dated_study(root, session_day):
     return json.loads((variants[-1] if variants else manuscript).read_text())
 
 
-def prepare_section02(root, day, cutoff):
+def prepare_section02(root, day, cutoff, *, news_learning_mode=False):
     """Use published report history and keep source delays off the publication path."""
     pending = {"status": "pending", "issues": []}
     try:
@@ -93,6 +94,9 @@ def prepare_section02(root, day, cutoff):
                 frozen_after = news.get('window', {}).get('after')
                 if frozen_after:
                     after = datetime.fromisoformat(frozen_after)
+            if news_learning_mode and prior.get('learningMode') == 'news':
+                _, quizzes = news_learning.select(news.get('issues', []))
+                seen.update(f'question:{news_learning.normalized(quiz["question"])}' for quiz in quizzes)
             seen.update(item['source'] for item in news.get('issues', []))
             seen.update(f"event:{item['eventId']}" for item in news.get('issues', [])
                         if 'eventId' in item)
@@ -104,13 +108,17 @@ def prepare_section02(root, day, cutoff):
         if after is None:
             after = datetime.combine(day - timedelta(days=1), LAST_SLOT, KST)
         window = {'after': after.isoformat(), 'through': cutoff.isoformat()}
-        validate(dict(make_doc(day), section02={**pending, 'window': window}))
+        document = make_doc(day, news_learning_mode=news_learning_mode)
+        validate(dict(document, section02={**pending, 'window': window}))
         pending['window'] = window
-        result = subprocess.run([sys.executable, str(root / 'scripts/section02_news.py'),
-                                 window['after'], window['through'], *sorted(seen)],
+        command = [sys.executable, str(root / 'scripts/section02_news.py'),
+                   window['after'], window['through'], *sorted(seen)]
+        if news_learning_mode:
+            command.append('--news-learning')
+        result = subprocess.run(command,
                                 timeout=13, capture_output=True, check=True)
         news = json.loads(result.stdout)
-        validate(dict(make_doc(day), section02=news))
+        validate(dict(document, section02=news))
         if news.get('window') != window or any(item['source'] in seen for item in news['issues']):
             raise ValueError('Official news does not match the publication window or history')
         return news
@@ -120,10 +128,20 @@ def prepare_section02(root, day, cutoff):
         return pending
 
 
-def supplement_news(root, day, cutoff, now, news):
+def supplement_news(root, day, cutoff, now, news, *, news_learning_mode=False):
     current = dated_study(root, day)
     previous = (current or {}).get("section02", {})
     window = previous.get("window", {})
+    if news_learning_mode:
+        if current is None or not current.get("firstPublishedAt"):
+            return False
+        if any(not item.get("learning") for item in previous.get("issues", [])):
+            print(f"News {day}: prior stories need reviewed lessons before this edition can be updated")
+            return False
+        if not window:
+            initial = min(cutoff, datetime.fromisoformat(current["firstPublishedAt"]))
+            window = {"through": initial.isoformat()}
+            previous = {"issues": [], "outcomes": {}}
     if ("outcomes" not in previous or not window or len(previous["issues"]) >= 2
             or cutoff < datetime.fromisoformat(window["through"])):
         return False
@@ -133,7 +151,7 @@ def supplement_news(root, day, cutoff, now, news):
     urls = {item["source"] for item in existing}
     events = {item["eventId"] for item in existing if "eventId" in item}
     additions = [item for item in received["issues"]
-                 if item["topic"] not in topics and item["source"] not in urls
+                 if (news_learning_mode or item["topic"] not in topics) and item["source"] not in urls
                  and item.get("eventId") not in events][:2 - len(existing)]
     if not additions:
         print(f"Official news {day}: {received.get('outcomes', {})}; added=0")
@@ -142,7 +160,7 @@ def supplement_news(root, day, cutoff, now, news):
                   concept=previous.get("concept") or received["concept"],
                   firstCutoff=previous.get("firstCutoff", window["through"]),
                   addedAt=now.isoformat())
-    build(root, day, write_dashboard=False, news_revision=merged)
+    build(root, day, write_dashboard=False, news_revision=merged, news_learning_mode=news_learning_mode)
     return True
 
 
@@ -260,7 +278,8 @@ def record_first_manuscript(day, now):
         print(f"::warning::Publication {day}: late first manuscript; 19:00 KST target missed")
 
 
-def recover_missing_kr_study(root, now, config, collect, snapshot, news=None, skip_day=None):
+def recover_missing_kr_study(root, now, config, collect, snapshot, news=None, skip_day=None,
+                             news_learning_mode=False):
     """Recover one missing or unfinished Korean report in the morning slot."""
     local_now = now.astimezone(ZoneInfo("Asia/Seoul"))
     for days_ago in range(1, 8):
@@ -297,14 +316,16 @@ def recover_missing_kr_study(root, now, config, collect, snapshot, news=None, sk
             return None
         historical["firstPublishedAt"] = now.isoformat()
         build(root, session, market=historical, write_dashboard=False,
-              section02=news(root, session, datetime.combine(session, LAST_SLOT, KST)) if news else None)
+              section02=news(root, session, datetime.combine(session, LAST_SLOT, KST)) if news else None,
+              news_learning_mode=news_learning_mode)
         record_first_manuscript(session, now)
         print(f"Recovered missing Korean study for {session}; dashboard preserved")
         return session
     return None
 
 
-def refresh(root, region, now=None, collect=collect_region, recover=False, news=None, news_slot=LAST_SLOT):
+def refresh(root, region, now=None, collect=collect_region, recover=False, news=None, news_slot=LAST_SLOT,
+            news_learning_mode=False):
     now = now or datetime.now(timezone.utc)
     local_now = now.astimezone(ZoneInfo("Asia/Seoul"))
     day = local_now.date()
@@ -374,7 +395,8 @@ def refresh(root, region, now=None, collect=collect_region, recover=False, news=
         market["firstPublishedAt"] = now.isoformat()
         news_cutoff = min(local_now, datetime.combine(day, LAST_SLOT if recover else news_slot, KST))
         build(root, day, market=market, write_dashboard=False,
-              section02=news(root, day, news_cutoff) if news else None)
+              section02=news(root, day, news_cutoff) if news else None,
+              news_learning_mode=news_learning_mode)
         updated["reportDate"] = max(day.isoformat(), snapshot.get("reportDate", ""))
         record_first_manuscript(day, now)
         built = True
@@ -398,7 +420,8 @@ def refresh(root, region, now=None, collect=collect_region, recover=False, news=
         revisions += retry_dated_us_study(root, day, config, result, collect)
 
     if region == "kr" and recover:
-        repaired = recover_missing_kr_study(root, now, config, collect, updated, news, skip_day=day)
+        repaired = recover_missing_kr_study(root, now, config, collect, updated, news, skip_day=day,
+                                          news_learning_mode=news_learning_mode)
         if repaired is not None:
             revisions += 1
             updated["reportDate"] = max(updated.get("reportDate", ""), repaired.isoformat())
@@ -409,6 +432,7 @@ def refresh(root, region, now=None, collect=collect_region, recover=False, news=
         updated["checkedAt"] = result["checkedAt"]
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(updated, ensure_ascii=False, indent=2) + "\n")
+    report_day = None
     if region == "kr" and completed_session and (built or report.is_file()):
         current = dated_study(root, day)
         archive = json.loads((root / "reports/index.json").read_text())
@@ -429,19 +453,30 @@ def refresh(root, region, now=None, collect=collect_region, recover=False, news=
                 print(f"::warning::{day}: 19:00 KST domestic close publication target missed")
         close_status = "verified" if ready else "pending" if domestic else "unavailable"
         print(f"Publication {day}: {status}; Korean closes: {close_status}")
+        report_day = day
     print(f"Refreshed public {region.upper()} market status; study created: {built}; revisions: {revisions}")
+    return report_day
 
 
-def refresh_dated_news(root, day, now=None):
+def refresh_dated_news(root, day, now=None, *, news_learning_mode=False, automatic=False):
     """Append news to a published edition without collecting market data."""
     now = now or datetime.now(timezone.utc)
     cutoff = datetime.combine(day, LAST_SLOT, KST)
+    if cutoff > now and automatic:
+        print(f"News {day}: scheduled update is outside the completed review window")
+        return
     if cutoff > now:
         raise ValueError(f"News window for {day} has not closed")
     current = dated_study(root, day)
+    if automatic and (current or {}).get("learningMode") != "news":
+        print(f"News {day}: automatic update waits for a news-led first edition")
+        return
     if current is None:
         raise ValueError(f"Publish the daily study for {day} before adding a news revision")
-    if not supplement_news(root, day, cutoff, now, prepare_section02):
+
+    def collect_news(root, day, cutoff):
+        return prepare_section02(root, day, cutoff, news_learning_mode=news_learning_mode)
+    if not supplement_news(root, day, cutoff, now, collect_news, news_learning_mode=news_learning_mode):
         print(f"No new eligible news for {day}; existing editions retained")
 
 
@@ -451,9 +486,11 @@ if __name__ == "__main__":
     mode.add_argument("--region", choices=("kr", "us"))
     mode.add_argument("--news-date", type=date.fromisoformat)
     parser.add_argument("--recover", action="store_true")
+    parser.add_argument("--auto-news", action="store_true")
     args = parser.parse_args()
     if args.news_date is not None:
-        refresh_dated_news(ROOT, args.news_date)
+        refresh_dated_news(ROOT, args.news_date, news_learning_mode=True, automatic=args.auto_news)
     else:
-        refresh(ROOT, args.region, recover=args.recover, news=prepare_section02 if args.region == 'kr' else None,
-                news_slot=EVENING_SLOTS.get(os.environ.get('MARKET_NEWS_SCHEDULE'), LAST_SLOT))
+        report_day = refresh(ROOT, args.region, recover=args.recover, news_learning_mode=args.region == 'kr')
+        if report_day is not None:
+            print(f"MARKET_DAILY_REPORT_DATE={report_day.isoformat()}")

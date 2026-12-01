@@ -13,9 +13,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 try:
-    from . import reviewed_news
+    from . import news_learning, reviewed_news
     from .section02_news import KST, LAST_SLOT, LESSONS as NEWS_LESSONS, SOURCES, in_window, original_url, release_date_matches
 except ImportError:
+    import news_learning
     import reviewed_news
     from section02_news import KST, LAST_SLOT, LESSONS as NEWS_LESSONS, SOURCES, in_window, original_url, release_date_matches
 
@@ -107,11 +108,15 @@ def validate(doc, audience='public'):
             supplemented = datetime.fromisoformat(doc['closeSupplementedAt'])
             if supplemented.tzinfo is None or supplemented < first:
                 raise ValueError('Invalid close supplement time')
-    lesson = doc['lesson']
-    if not lesson.get('term') or not lesson.get('explanation') or not https(lesson.get('source')):
-        raise ValueError('Lesson text and source required')
-    if not 0 <= lesson['answer'] < len(lesson['options']):
-        raise ValueError('Invalid quiz answer')
+    if doc.get('learningMode') == 'news':
+        if 'lesson' in doc:
+            raise ValueError('News-led editions use only the selected news lessons')
+    else:
+        lesson = doc['lesson']
+        if not lesson.get('term') or not lesson.get('explanation') or not https(lesson.get('source')):
+            raise ValueError('Lesson text and source required')
+        if not 0 <= lesson['answer'] < len(lesson['options']):
+            raise ValueError('Invalid quiz answer')
     for item in doc.get('indices', []):
         if not approved(item, audience) and not (audience == 'public' and pending_public_close(item)):
             raise ValueError('Unverified or unattributed market row: refusing to render')
@@ -158,7 +163,7 @@ def validate(doc, audience='public'):
         if news['status'] == 'pending' and issues == [] and 'concept' not in news:
             return
         if (news['status'] != 'ready' or 'window' not in news or not 1 <= len(issues) <= 2
-                or len({item['topic'] for item in issues}) != len(issues)
+                or doc.get('learningMode') != 'news' and len({item['topic'] for item in issues}) != len(issues)
                 or len({item['source'] for item in issues}) != len(issues)
                 or len({item['eventId'] for item in issues if 'eventId' in item})
                 != sum('eventId' in item for item in issues)):
@@ -177,18 +182,26 @@ def validate(doc, audience='public'):
                     or not all(isinstance(item.get(key), str) and item[key].strip()
                                for key in ('title', 'sourceName', 'fact', 'interpretation', 'study'))):
                 raise ValueError('Official news needs dated and attributed facts')
+        if doc.get('learningMode') == 'news':
+            lessons, quizzes = news_learning.select(issues)
+            if len(lessons) != 2 or not 1 <= len(quizzes) <= 2 or any(
+                    not news_learning.valid(item.get('learning')) for item in issues):
+                raise ValueError('News-led editions require two lessons and one or two linked questions')
         if not all(isinstance(news['concept'].get(key), str) and news['concept'][key].strip()
                    for key in ('term', 'meaning', 'connection', 'application')):
             raise ValueError('Official news needs a related economic concept')
 
-def make_doc(day, backfill=False):
+def make_doc(day, backfill=False, *, news_learning_mode=False):
+    doc = {'schemaVersion': 4, 'date': day.isoformat(), 'publication': 'original_study',
+           'edition': 'archive-study' if backfill else 'daily-study',
+           'indices': [], 'distribution': [], 'issues': []}
+    if news_learning_mode:
+        use_news_learning(doc)
+        return doc
     lesson = dict(LESSONS[(day - date(2026, 10, 12)).days % len(LESSONS)])
     lesson['source'] = SOURCE
-    return {'schemaVersion': 4, 'date': day.isoformat(), 'publication': 'original_study',
-            'edition': 'archive-study' if backfill else 'daily-study',
-            'headline': day.isoformat() + ' · ' + lesson['term'] + ' 함께 읽기',
-            'summary': '시장 자료는 확인된 항목만, 경제 공부는 한 가지씩.',
-            'indices': [], 'distribution': [], 'issues': [], 'lesson': lesson}
+    return dict(doc, headline=day.isoformat() + ' · ' + lesson['term'] + ' 함께 읽기',
+                summary='시장 자료는 확인된 항목만, 경제 공부는 한 가지씩.', lesson=lesson)
 
 def market_close_label(value):
     """Market close timestamp displayed in Korean local time."""
@@ -205,7 +218,7 @@ def market_close_label(value):
 
 def generate(doc, audience='public'):
     validate(doc, audience)
-    day, lesson = doc['date'], doc['lesson']
+    day = doc['date']
     overview = ''
     if doc.get('firstPublishedAt'):
         first = datetime.fromisoformat(doc['firstPublishedAt']).astimezone(KST)
@@ -293,30 +306,37 @@ def generate(doc, audience='public'):
         issues += '<a href="' + esc(item['source']) + '" target="_blank" rel="noopener noreferrer">원문 출처 읽기 ↗</a></div>'
     if not issues:
         issues = '<p>이 날짜의 주요 뉴스와 시장 반응은 아직 확인된 자료가 등록되지 않았습니다.</p><p>뉴스를 읽을 때는 발표된 사실과 그 영향에 대한 해석을 나누어 기록해 보세요. 이 학습판에서는 당일 시장의 움직임이나 원인을 추정하지 않습니다.</p>'
-    if news := doc.get('section02'):
-        issues = render_official_news(news)
-    study = '<div class="reading-item reading-featured"><h3>' + esc(lesson['term']) + '</h3><p>' + esc(lesson['explanation']) + '</p><p>' + esc(lesson['example']) + '</p><a href="' + esc(lesson['source']) + '" target="_blank" rel="noopener noreferrer">개념 참고 자료 · Investor.gov ↗</a></div>'
-    controls = ''.join('<label class="quiz-option"><input type="radio" name="answer" value="%d" required><span>%s</span></label>' % (i, esc(opt)) for i, opt in enumerate(lesson['options']))
-    quiz = '<div class="quiz"><form id="market-quiz" class="market-quiz" data-answer="%d"><fieldset><legend>%s</legend>%s</fieldset><div class="quiz-controls"><button class="button" type="submit">정답 확인</button><button class="button-ghost" type="reset">다시 풀기</button></div><div id="quiz-feedback" class="quiz-feedback" role="status" aria-live="polite" data-explanation="%s" hidden></div></form></div>' % (lesson['answer'], esc(lesson['question']), controls, esc(lesson['why']))
-    questions = {
-        "policy": ("정책 결정을 비교할 때 무엇을 살펴볼까요?", "이전 회의와 이번 회의의 목표금리 범위를 비교합니다."),
-        "prices": ("물가의 전월비와 전년동월비를 읽을 때 먼저 확인할 점은?", "비교 기간과 계절조정 여부를 확인합니다."),
-        "jobs": ("실업률을 계산할 때 분모에 포함되는 사람은?", "취업자와 실업자를 합한 경제활동인구입니다."),
-    }
-    questions.update(reviewed_news.QUESTIONS)
-    linked_issues = news['issues'] if news and 'outcomes' in news else []
-    for item in linked_issues:
-        topic = item['topic']
-        term, meaning, connection, _, _ = (NEWS_LESSONS | reviewed_news.LESSONS)[topic]
-        connection = reviewed_news.learning_connection(item, connection)
-        question, answer = questions[topic]
-        if topic == 'production_capacity' and item.get('eventId') == reviewed_news.SHAHEEN_EVENT:
-            question = '샤힌 프로젝트 준공만으로 설비가 최대 생산량을 기록했다고 볼 수 있을까요?'
-        study += (f'<div class="reading-item"><h3>{esc(term)}</h3><p>{esc(meaning)}</p>'
-                  f'<p>발표 사례 · {esc(item["fact"])}</p><p>{esc(connection)}</p>'
-                  f'<a href="{esc(item["source"])}">{esc(item["sourceName"])} 원문 ↗</a></div>')
-        quiz += (f'<div class="reading-item"><h3>{esc(question)}</h3><details>'
-                 f'<summary>정답과 해설 보기</summary><p>{esc(answer)} {esc(connection)}</p></details></div>')
+    news = doc.get('section02')
+    if doc.get('learningMode') == 'news':
+        study, quiz = render_news_learning(news)
+        issues = render_official_news(news, show_concept=False) if news else (
+            '<p class="report-status">확인 대기 · 원문과 사실을 확인한 경제 뉴스를 준비하고 있어요.</p>')
+    else:
+        if news:
+            issues = render_official_news(news)
+        lesson = doc['lesson']
+        study = '<div class="reading-item reading-featured"><h3>' + esc(lesson['term']) + '</h3><p>' + esc(lesson['explanation']) + '</p><p>' + esc(lesson['example']) + '</p><a href="' + esc(lesson['source']) + '" target="_blank" rel="noopener noreferrer">개념 참고 자료 · Investor.gov ↗</a></div>'
+        controls = ''.join('<label class="quiz-option"><input type="radio" name="answer" value="%d" required><span>%s</span></label>' % (i, esc(opt)) for i, opt in enumerate(lesson['options']))
+        quiz = '<div class="quiz"><form id="market-quiz" class="market-quiz" data-answer="%d"><fieldset><legend>%s</legend>%s</fieldset><div class="quiz-controls"><button class="button" type="submit">정답 확인</button><button class="button-ghost" type="reset">다시 풀기</button></div><div id="quiz-feedback" class="quiz-feedback" role="status" aria-live="polite" data-explanation="%s" hidden></div></form></div>' % (lesson['answer'], esc(lesson['question']), controls, esc(lesson['why']))
+        questions = {
+            "policy": ("정책 결정을 비교할 때 무엇을 살펴볼까요?", "이전 회의와 이번 회의의 목표금리 범위를 비교합니다."),
+            "prices": ("물가의 전월비와 전년동월비를 읽을 때 먼저 확인할 점은?", "비교 기간과 계절조정 여부를 확인합니다."),
+            "jobs": ("실업률을 계산할 때 분모에 포함되는 사람은?", "취업자와 실업자를 합한 경제활동인구입니다."),
+        }
+        questions.update(reviewed_news.QUESTIONS)
+        linked_issues = news['issues'] if news and 'outcomes' in news else []
+        for item in linked_issues:
+            topic = item['topic']
+            term, meaning, connection, _, _ = (NEWS_LESSONS | reviewed_news.LESSONS)[topic]
+            connection = reviewed_news.learning_connection(item, connection)
+            question, answer = questions[topic]
+            if topic == 'production_capacity' and item.get('eventId') == reviewed_news.SHAHEEN_EVENT:
+                question = '샤힌 프로젝트 준공만으로 설비가 최대 생산량을 기록했다고 볼 수 있을까요?'
+            study += (f'<div class="reading-item"><h3>{esc(term)}</h3><p>{esc(meaning)}</p>'
+                      f'<p>발표 사례 · {esc(item["fact"])}</p><p>{esc(connection)}</p>'
+                      f'<a href="{esc(item["source"])}">{esc(item["sourceName"])} 원문 ↗</a></div>')
+            quiz += (f'<div class="reading-item"><h3>{esc(question)}</h3><details>'
+                     f'<summary>정답과 해설 보기</summary><p>{esc(answer)} {esc(connection)}</p></details></div>')
     sections = ''.join('<section><div class="eyebrow">SECTION %02d</div><h2>%s</h2>%s</section>' % (i + 1, TITLES[i], body) for i, body in enumerate([overview, issues, study, quiz]))
     note = '공개 학습판 · 확인되지 않은 시세를 포함하지 않습니다. 실시간 시세가 아닙니다.'
     if doc.get('edition') == 'archive-study':
@@ -325,7 +345,26 @@ def generate(doc, audience='public'):
         note += ' 수정판 ' + str(doc['revision']) + ' · 최초 발행본과 이전 수정판은 보존합니다.'
     return insert_usage_notice('''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f7f5ef"><title>%s | Market Daily</title><link rel="stylesheet" href="../../assets/style.css"></head><body><header class="site-header"><div class="container nav"><a class="brand" href="../../"><span class="brand-mark">◈</span>MARKET DAILY</a><nav class="navlinks" aria-label="메인 탐색"><a href="../../">대시보드</a><a href="../">리포트 아카이브</a></nav></div></header><main class="container"><section class="hero report-article"><div class="eyebrow">DAILY STUDY / %s</div><h1>%s</h1><p class="lead">%s</p><div class="notice">%s</div></section><article class="report-article">%s<p><a class="button" href="../">← 아카이브로 돌아가기</a></p></article></main><footer><div class="container footer-inner"><div>MARKET DAILY · RAY'S MARKET NOTE</div><div>개인 경제 공부와 시장 기록</div></div></footer><script src="../../assets/quiz.js" defer></script><script src="../../assets/section-market.js" defer></script></body></html>''' % (esc(day), esc(day), esc(doc['headline']), esc(doc['summary']), esc(note), sections))
 
-def render_official_news(news):
+def render_news_learning(news):
+    if not news or news['status'] != 'ready':
+        return ('<p class="report-status">확인 대기 · 검토한 뉴스와 함께 경제 개념을 공개해요.</p>',
+                '<p class="report-status">확인 대기 · 경제 공부가 공개되면 복습 문제를 함께 볼 수 있어요.</p>')
+    lessons, quizzes = news_learning.select(news['issues'])
+    study = ''.join(f'<div class="reading-item"><h3>{esc(lesson["term"])}</h3>'
+                    f'<p>{esc(lesson["meaning"])}</p><b class="fact-label">뉴스와 연결해 보기</b>'
+                    f'<p>{esc(lesson["connection"])}</p><b class="fact-label">간단한 사례</b>'
+                    f'<p>{esc(lesson["example"])}</p></div>' for lesson in lessons)
+    cards = []
+    for quiz in quizzes:
+        options = ''.join(f'<li>{esc(option)}</li>' for option in quiz['options'])
+        answer = quiz['options'][quiz['answer']]
+        cards.append(f'<div class="reading-item"><h3>{esc(quiz["question"])}</h3><ol>{options}</ol>'
+                     f'<details><summary>정답과 해설 보기</summary><p>정답 · {esc(answer)}</p>'
+                     f'<p>{esc(quiz["explanation"])}</p></details></div>')
+    return study, ''.join(cards)
+
+
+def render_official_news(news, show_concept=True):
     if news['status'] == 'pending':
         outcomes = set(news.get('outcomes', {}).values())
         if outcomes & {'timeout', 'error'}:
@@ -345,12 +384,21 @@ def render_official_news(news):
         details = ''.join('<b class="fact-label">' + label + '</b><p>' + esc(item[key]) + '</p>'
                           for label, key in fields if key in item)
         observed = ''
+        if not show_concept:
+            stage = {'intraday': '장중 관측', 'close': '확정 종가'}.get(item.get('marketStage'), '내용 기준 시각')
+        else:
+            stage = '내용 기준 시각'
         if 'observedAt' in item:
             at = datetime.fromisoformat(item['observedAt']).astimezone(KST)
-            observed = f'<p>내용 기준 시각 · {at:%Y-%m-%d %H:%M} KST</p>'
+            observed = f'<p>{stage} · {at:%Y-%m-%d %H:%M} KST</p>'
+        reference = ''
+        if not show_concept and (source := item.get('reference')):
+            reference = f' · <a href="{esc(source["url"])}" target="_blank" rel="noopener noreferrer">{esc(source["name"])}</a>'
         cards.append(f'<div class="reading-item"><h3>{esc(item["title"])}</h3>'
                      f'<p>{published:%Y-%m-%d %H:%M} KST · {esc(item["sourceName"])}</p>{observed}{details}'
-                     f'<a href="{esc(item["source"])}" target="_blank" rel="noopener noreferrer">원문 읽기 ↗</a></div>')
+                     f'<a href="{esc(item["source"])}" target="_blank" rel="noopener noreferrer">원문 읽기 ↗</a>{reference}</div>')
+    if not show_concept:
+        return ''.join(cards)
     concept = news['concept']
     paragraphs = ''.join(f'<p>{esc(concept[key])}</p>' for key in ('meaning', 'connection', 'application'))
     cards.append(f'<div class="reading-item reading-featured"><h3>경제 개념 · {esc(concept["term"])}</h3>{paragraphs}</div>')
@@ -363,11 +411,20 @@ def insert_usage_notice(page):
     notice = '<aside class="container usage-notice" id="usage-notice" aria-label="자료 이용 안내"><p>' + esc(USAGE_NOTICE) + '</p></aside>'
     return page.replace('<footer>', '<footer>' + notice, 1)
 
-def build(root, day, backfill=False, market=None, *, write_dashboard=True, section02=None, news_revision=None):
+def use_news_learning(doc):
+    doc.pop('lesson', None)
+    doc['learningMode'] = 'news'
+    doc['headline'] = doc['date'] + ' · 오늘의 시장과 경제 뉴스'
+    doc['summary'] = '확정 종가와 실제 경제 뉴스를 읽고 관련 개념과 복습 문제를 공부해요.'
+
+
+def build(root, day, backfill=False, market=None, *, write_dashboard=True, section02=None,
+          news_revision=None, news_learning_mode=False):
     folder = root / 'content/daily'
     manuscript = folder / (day.isoformat() + '.json')
     original_target = root / 'reports/daily' / (day.isoformat() + '.html')
-    doc = json.loads(manuscript.read_text()) if manuscript.exists() else make_doc(day, backfill)
+    doc = (json.loads(manuscript.read_text()) if manuscript.exists()
+           else make_doc(day, backfill, news_learning_mode=news_learning_mode))
     if section02 is not None and not manuscript.exists() and not original_target.exists():
         doc['section02'] = section02
     validate(doc)
@@ -404,6 +461,8 @@ def build(root, day, backfill=False, market=None, *, write_dashboard=True, secti
         if number > 999:
             raise ValueError('Revision limit reached')
         target_doc = dict(current, revision=number, section02=news_revision)
+        if news_learning_mode:
+            use_news_learning(target_doc)
         validate(target_doc)
         destination = folder / f'{day}-r{number:03d}.json'
         new_revision = True
@@ -442,7 +501,7 @@ def build(root, day, backfill=False, market=None, *, write_dashboard=True, secti
             public_docs.append((item, path.stem))
     public_docs.sort(key=lambda x:(x[0]['date'],x[0].get('revision',0)))
     for item, stem in public_docs:
-        by_date[item['date']] = {'date':item['date'],'title':item['headline'],'summary':item['summary'],'market':['kr','us'],'tags':['공개 학습판',item['lesson']['term']],'status':'published','url':'daily/'+stem+'.html'}
+        by_date[item['date']] = {'date':item['date'],'title':item['headline'],'summary':item['summary'],'market':['kr','us'],'tags':['공개 학습판',(item.get('lesson') or (item.get('section02') or {}).get('concept') or {}).get('term', '경제 뉴스')],'status':'published','url':'daily/'+stem+'.html'}
     entries = sorted(by_date.values(), key=lambda r:r['date'], reverse=True)
     (root / 'reports/index.json').write_text(json.dumps(entries, ensure_ascii=False, indent=2) + '\n')
     if public_docs:
@@ -477,7 +536,7 @@ def main():
         except ImportError:
             from market_close import collect_default
         market = collect_default(ROOT)
-    build(ROOT, day, market=market)
+    build(ROOT, day, market=market, news_learning_mode=True)
     print('Built public study note:', day)
 
 if __name__ == '__main__':

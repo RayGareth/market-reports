@@ -642,7 +642,8 @@ class RegionalRefreshTests(unittest.TestCase):
                         "window": {"after": "2026-11-10T18:30:00+09:00",
                                    "through": cutoff.isoformat()}}
             with redirect_stdout(io.StringIO()) as log:
-                refresh(repo, "kr", delayed, collect, news=news, news_slot=time(18, 15))
+                target = refresh(repo, "kr", delayed, collect, news=news, news_slot=time(18, 15))
+            self.assertEqual(target, date(2026, 11, 11))
             self.assertIn("late domestic close manuscript; 19:00 KST target missed", log.getvalue())
             doc = json.loads((repo / "content/daily/2026-11-11-r001.json").read_text())
             self.assertEqual(doc["firstPublishedAt"], delayed.isoformat())
@@ -670,7 +671,8 @@ class RegionalRefreshTests(unittest.TestCase):
                 self.assertEqual(cutoff.isoformat(), "2026-11-11T18:30:00+09:00")
                 return {"status": "pending", "issues": []}
 
-            refresh(repo, "kr", morning, collect, recover=True, news=news)
+            target = refresh(repo, "kr", morning, collect, recover=True, news=news)
+            self.assertEqual(target, date(2026, 11, 11))
             report = repo / "reports/daily/2026-11-11.html"
             self.assertTrue(report.is_file())
             self.assertFalse((repo / "reports/daily/2026-11-12.html").exists())
@@ -735,7 +737,7 @@ class RegionalRefreshTests(unittest.TestCase):
             git(kr, "config", "user.name", "Fixture")
             git(kr, "config", "user.email", "fixture@example.invalid")
             (kr / "scripts").mkdir()
-            for name in ("build_public_reports.py", "section02_news.py", "reviewed_news.py", "market_close.py", "market_sources.py", "collect_close.py"):
+            for name in ("build_public_reports.py", "section02_news.py", "reviewed_news.py", "news_learning.py", "market_close.py", "market_sources.py", "collect_close.py"):
                 shutil.copy(ROOT / "scripts" / name, kr / "scripts")
             shutil.copy(ROOT / "scripts/refresh_public_market.py", kr / "scripts/refresh_impl.py")
             (kr / "scripts/refresh_public_market.py").write_text(
@@ -788,7 +790,7 @@ class RegionalRefreshTests(unittest.TestCase):
             git(repo, "config", "user.email", "fixture@example.invalid")
             build(repo, DAY)
             (repo / "scripts").mkdir()
-            for name in ("build_public_reports.py", "section02_news.py", "reviewed_news.py", "market_close.py", "market_sources.py", "collect_close.py"):
+            for name in ("build_public_reports.py", "section02_news.py", "reviewed_news.py", "news_learning.py", "market_close.py", "market_sources.py", "collect_close.py"):
                 shutil.copy(ROOT / "scripts" / name, repo / "scripts")
             shutil.copy(ROOT / "scripts/refresh_public_market.py", repo / "scripts/refresh_impl.py")
             (repo / "scripts/refresh_public_market.py").write_text(
