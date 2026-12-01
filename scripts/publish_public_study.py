@@ -44,7 +44,8 @@ def publish(repo, attempts=3, before_push=None, build_args=(), region=None, reco
                 if outputs:
                     git(work, 'add', '--', *outputs)
                 if git(work, 'diff', '--cached', '--quiet', check=False).returncode == 0:
-                    write_change_output('false')
+                    if auto_news:
+                        write_change_output('false')
                     return head
                 message = 'Revise public study news' if news_date else (
                     'Refresh public U.S. closes' if region == 'us' else 'Publish public daily study'
@@ -54,7 +55,8 @@ def publish(repo, attempts=3, before_push=None, build_args=(), region=None, reco
                     before_push(attempt)
                 # Fast-forward only. On a race, discard this worktree and rebuild on current main.
                 if git(work, 'push', 'origin', 'HEAD:refs/heads/main', check=False).returncode == 0:
-                    write_change_output('true')
+                    if auto_news:
+                        write_change_output('true')
                     return git(work, 'rev-parse', 'HEAD').stdout.strip()
             finally:
                 git(repo, 'worktree', 'remove', '--force', str(work), check=False)
