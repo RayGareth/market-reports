@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Publish from fresh, disposable git worktrees; never rebase generated files."""
 import os
+import re
 import subprocess
 import tempfile
 from datetime import date
@@ -44,8 +45,7 @@ def publish(repo, attempts=3, before_push=None, build_args=(), region=None, reco
                 if outputs:
                     git(work, 'add', '--', *outputs)
                 if git(work, 'diff', '--cached', '--quiet', check=False).returncode == 0:
-                    if auto_news:
-                        write_change_output('false')
+                    write_run_outputs(result.stdout, region, auto_news, changed=False)
                     return head
                 message = 'Revise public study news' if news_date else (
                     'Refresh public U.S. closes' if region == 'us' else 'Publish public daily study'
@@ -55,17 +55,23 @@ def publish(repo, attempts=3, before_push=None, build_args=(), region=None, reco
                     before_push(attempt)
                 # Fast-forward only. On a race, discard this worktree and rebuild on current main.
                 if git(work, 'push', 'origin', 'HEAD:refs/heads/main', check=False).returncode == 0:
-                    if auto_news:
-                        write_change_output('true')
+                    write_run_outputs(result.stdout, region, auto_news, changed=True)
                     return git(work, 'rev-parse', 'HEAD').stdout.strip()
             finally:
                 git(repo, 'worktree', 'remove', '--force', str(work), check=False)
     raise RuntimeError('Publication could not fast-forward; existing remote reports are preserved')
 
-def write_change_output(value):
-    if output := os.environ.get('GITHUB_OUTPUT'):
+def write_run_outputs(stdout, region, auto_news, *, changed):
+    outputs = []
+    if auto_news:
+        outputs.append(f'changed={str(changed).lower()}')
+    if region == 'kr':
+        match = re.search(r'^MARKET_DAILY_REPORT_DATE=(\d{4}-\d{2}-\d{2})$', stdout, re.MULTILINE)
+        if match:
+            outputs.append(f'report_date={match[1]}')
+    if outputs and (output := os.environ.get('GITHUB_OUTPUT')):
         with Path(output).open('a', encoding='utf-8') as stream:
-            stream.write(f'changed={value}\n')
+            stream.write('\n'.join(outputs) + '\n')
 
 
 if __name__ == '__main__':

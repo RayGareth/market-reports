@@ -432,6 +432,7 @@ def refresh(root, region, now=None, collect=collect_region, recover=False, news=
         updated["checkedAt"] = result["checkedAt"]
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(updated, ensure_ascii=False, indent=2) + "\n")
+    report_day = None
     if region == "kr" and completed_session and (built or report.is_file()):
         current = dated_study(root, day)
         archive = json.loads((root / "reports/index.json").read_text())
@@ -452,7 +453,9 @@ def refresh(root, region, now=None, collect=collect_region, recover=False, news=
                 print(f"::warning::{day}: 19:00 KST domestic close publication target missed")
         close_status = "verified" if ready else "pending" if domestic else "unavailable"
         print(f"Publication {day}: {status}; Korean closes: {close_status}")
+        report_day = day
     print(f"Refreshed public {region.upper()} market status; study created: {built}; revisions: {revisions}")
+    return report_day
 
 
 def refresh_dated_news(root, day, now=None, *, news_learning_mode=False, automatic=False):
@@ -488,4 +491,6 @@ if __name__ == "__main__":
     if args.news_date is not None:
         refresh_dated_news(ROOT, args.news_date, news_learning_mode=True, automatic=args.auto_news)
     else:
-        refresh(ROOT, args.region, recover=args.recover, news_learning_mode=args.region == 'kr')
+        report_day = refresh(ROOT, args.region, recover=args.recover, news_learning_mode=args.region == 'kr')
+        if report_day is not None:
+            print(f"MARKET_DAILY_REPORT_DATE={report_day.isoformat()}")
