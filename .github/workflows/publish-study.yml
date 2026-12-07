@@ -12,6 +12,9 @@ on:
       news_date:
         description: 'Optional YYYY-MM-DD for a news-only revision of a published report'
         type: string
+      report_date:
+        description: 'Optional completed Korean trading date for close recovery'
+        type: string
 permissions:
   contents: write
 concurrency:
@@ -24,6 +27,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       report_date: ${{ steps.publication.outputs.report_date }}
+      pages_only: ${{ steps.publication.outputs.pages_only }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,11 +42,18 @@ jobs:
         env:
           MARKET_NEWS_SCHEDULE: ${{ github.event.schedule }}
           MARKET_NEWS_DATE: ${{ inputs.news_date }}
+          MARKET_EXPLICIT_REPORT_DATE: ${{ inputs.report_date }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -n "$MARKET_NEWS_DATE" ] && [ -n "$MARKET_EXPLICIT_REPORT_DATE" ]; then
+            echo "::error::Choose either a news date or a close recovery date."
+            exit 1
+          fi
           if [ -n "$MARKET_NEWS_DATE" ]; then
             python scripts/publish_public_study.py --news-date "$MARKET_NEWS_DATE"
+          elif [ -n "$MARKET_EXPLICIT_REPORT_DATE" ]; then
+            python scripts/publish_public_study.py --region kr --report-date "$MARKET_EXPLICIT_REPORT_DATE"
           elif [ "$MARKET_NEWS_SCHEDULE" = "40 22 * * 1-5" ]; then
             python scripts/publish_public_study.py --region kr --recover
           else
@@ -57,6 +68,9 @@ jobs:
       pages: write
       id-token: write
     uses: ./.github/workflows/deploy-study-pages.yml
+    with:
+      purpose: ${{ inputs.news_date != '' && 'news' || needs.publish.outputs.pages_only == 'true' && 'recovery' || 'kr-close' }}
+      report_date: ${{ needs.publish.outputs.report_date || inputs.news_date }}
 
   news:
     needs: [publish, deploy]
@@ -83,10 +97,13 @@ jobs:
           python3 scripts/publish_public_study.py --news-date "$MARKET_REPORT_DATE" --auto-news
   deploy-news:
     if: vars.MARKET_PAGES_DEPLOY == 'true' && needs.news.outputs.changed == 'true'
-    needs: news
+    needs: [publish, news]
     permissions:
       actions: read
       contents: read
       pages: write
       id-token: write
     uses: ./.github/workflows/deploy-study-pages.yml
+    with:
+      purpose: news
+      report_date: ${{ needs.publish.outputs.report_date }}

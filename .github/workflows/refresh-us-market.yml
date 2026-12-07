@@ -38,3 +38,5 @@ jobs:
       pages: write
       id-token: write
     uses: ./.github/workflows/deploy-study-pages.yml
+    with:
+      purpose: us-close

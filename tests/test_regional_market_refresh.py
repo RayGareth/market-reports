@@ -686,6 +686,26 @@ class RegionalRefreshTests(unittest.TestCase):
             self.assertEqual(report.read_bytes(), saved)
             self.assertFalse((repo / "reports/daily/2026-11-11-r001.html").exists())
 
+    def test_managed_past_recovery_preserves_dashboard_without_creating_today(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            (repo / "config").mkdir()
+            (repo / "config/market-sources.json").write_text(json.dumps(configuration()))
+            now = datetime.fromisoformat("2026-11-12T11:00:00+00:00")
+            target = date(2026, 11, 11)
+            build(repo, date(2026, 11, 10))
+            path = repo / "data/public-market.json"
+            original = path.read_bytes()
+            self.assertEqual(refresh(repo, "kr", now, collect, recover=True, report_date=target,
+                                     news_learning_mode=True), target)
+            manuscript = json.loads((repo / f"content/daily/{target}.json").read_text())
+            self.assertEqual({row["asOf"] for row in manuscript["indices"]}, {str(target)})
+            self.assertEqual(manuscript["learningMode"], "news")
+            self.assertFalse((repo / "reports/daily/2026-11-12.html").exists())
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(refresh(repo, "kr", now, lambda *args, **kwargs: self.fail("fetched verified quotes"),
+                                     recover=True, report_date=target), target)
+
     def test_kr_morning_slot_backfills_older_gap_without_replacing_latest(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp)

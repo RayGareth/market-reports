@@ -298,34 +298,69 @@ def recover_missing_kr_study(root, now, config, collect, snapshot, news=None, sk
             continue
         if completed != session:
             continue  # Weekends and Korean exchange holidays have no study.
-        result = collect(config, "kr", existing=current.get("indices", []) if current else (),
-                         now=study_time)
-        if current:
-            preserve_source_disagreements(result, current.get("marketStatus", []), {})
-            return session if revise_dated_study(root, session, "kr", result, now) else None
-        korean = [row for row in result["indices"] if row["region"] == "kr"
-                  and row["asOf"] == session.isoformat()]
-        us_rows = [row for row in snapshot["indices"] if row["region"] == "us"]
-        us_states = [state for state in snapshot["marketStatus"] if state["region"] == "us"]
-        historical = study_snapshot(
-            {"indices": us_rows + korean, "marketStatus": us_states + result["marketStatus"]},
-            config, study_time)
-        # Newer U.S. data is excluded by the historical date filter.
-        if not any(row["region"] == "kr" for row in historical["indices"]):
-            print(f"::warning::{session}: {RAY_CLOSE_REQUEST}")
-            return None
-        historical["firstPublishedAt"] = now.isoformat()
-        build(root, session, market=historical, write_dashboard=False,
-              section02=news(root, session, datetime.combine(session, LAST_SLOT, KST)) if news else None,
-              news_learning_mode=news_learning_mode)
-        record_first_manuscript(session, now)
-        print(f"Recovered missing Korean study for {session}; dashboard preserved")
-        return session
+        return recover_kr_day(root, session, study_time, now, config, collect, snapshot, news,
+                              news_learning_mode)
     return None
 
 
+def recover_kr_day(root, session, study_time, now, config, collect, snapshot, news, news_learning_mode):
+    current = dated_study(root, session)
+    result = collect(config, "kr", existing=current.get("indices", []) if current else (),
+                     now=study_time)
+    if current:
+        preserve_source_disagreements(result, current.get("marketStatus", []), {})
+        return session if revise_dated_study(root, session, "kr", result, now) else None
+    korean = [row for row in result["indices"] if row["region"] == "kr"
+              and row["asOf"] == session.isoformat()]
+    us_rows = [row for row in snapshot.get("indices", []) if row["region"] == "us"]
+    us_states = [state for state in snapshot.get("marketStatus", []) if state["region"] == "us"]
+    historical = study_snapshot(
+        {"indices": us_rows + korean, "marketStatus": us_states + result["marketStatus"]},
+        config, study_time)
+    # Newer U.S. data is excluded by the historical date filter.
+    if not any(row["region"] == "kr" for row in historical["indices"]):
+        print(f"::warning::{session}: {RAY_CLOSE_REQUEST}")
+        return None
+    historical["firstPublishedAt"] = now.isoformat()
+    build(root, session, market=historical, write_dashboard=False,
+          section02=news(root, session, datetime.combine(session, LAST_SLOT, KST)) if news else None,
+          news_learning_mode=news_learning_mode)
+    record_first_manuscript(session, now)
+    print(f"Recovered missing Korean study for {session}; dashboard preserved")
+    return session
+
+
+def complete_kr_study(doc, day):
+    return {row["id"] for row in (doc or {}).get("indices", [])
+            if row["region"] == "kr" and row["asOf"] == day.isoformat()
+            and row.get("verified") is True} == {"kospi", "kosdaq"}
+
+
+def select_kr_day(root, now, *, recover=False, explicit=None):
+    """Choose one completed session for this invocation, without assuming its cron date."""
+    today = now.astimezone(KST).date()
+    config = json.loads((root / "config/market-sources.json").read_text())
+    if explicit and (explicit > today or recover and explicit == today):
+        raise ValueError(f"Korean session outside this run's role: {explicit}")
+    days = [explicit or today] if explicit or not recover else [
+        today - timedelta(days=offset) for offset in range(1, REVISION_WINDOW + 1)
+    ]
+    latest = None
+    for day in days:
+        as_of = min(now, datetime.combine(day, time.max, KST))
+        completed, _, _ = session_close("XKRX", as_of, config["calendarReviewedThrough"])
+        if completed != day:
+            continue
+        if not recover or explicit or not complete_kr_study(dated_study(root, day), day):
+            return day
+        latest = latest or day
+    if explicit:
+        raise ValueError(f"Korean session not completed: {explicit}")
+    return latest
+
+
 def refresh(root, region, now=None, collect=collect_region, recover=False, news=None, news_slot=LAST_SLOT,
-            news_learning_mode=False):
+            news_learning_mode=False, report_date=None):
     now = now or datetime.now(timezone.utc)
     local_now = now.astimezone(ZoneInfo("Asia/Seoul"))
     day = local_now.date()
@@ -333,13 +368,31 @@ def refresh(root, region, now=None, collect=collect_region, recover=False, news=
     snapshot = json.loads(path.read_text()) if path.is_file() else {}
     config = json.loads((root / "config/market-sources.json").read_text())
     existing = snapshot.get("indices", [])
+    collection_time = now
+    if region == "kr" and report_date is not None:
+        if report_date > day or recover and report_date == day:
+            raise ValueError(f"Korean report date outside this run's role: {report_date}")
+        collection_time = min(now, datetime.combine(report_date, time.max, KST))
+        if session_close("XKRX", collection_time, config["calendarReviewedThrough"])[0] != report_date:
+            raise ValueError(f"Korean session not completed: {report_date}")
+        current = dated_study(root, report_date)
+        if complete_kr_study(current, report_date):
+            print(f"Publication {report_date}: both Korean closes already verified")
+            return report_date
+        if recover or report_date < day:
+            recovered = recover_kr_day(root, report_date, collection_time, now, config, collect,
+                                       snapshot, news, news_learning_mode)
+            return recovered or (report_date if current else None)
+        # Reuse the dated edition's verified rows when the dashboard has moved on.
+        prior_rows = (current or {}).get("indices", [])
+        existing = [row for row in existing if row["id"] not in {item["id"] for item in prior_rows}] + prior_rows
     verified_us = {row["id"]: row for row in snapshot.get("lastVerifiedUs", []) + existing
                    if row["region"] == "us" and row.get("verified") is True}
     if region == "us":
         result = collect(config, region, existing=[*verified_us.values(), *existing], now=now)
         preserve_source_disagreements(result, snapshot.get("marketStatus", []), verified_us)
     else:
-        result = collect(config, region, existing=existing, now=now)
+        result = collect(config, region, existing=existing, now=collection_time)
         previous = snapshot.get("marketStatus", [])
         # The dashboard can advance to a newer session before an older study is recovered.
         for target in {state.get("expectedAsOf") for state in result["marketStatus"]} - {None}:
@@ -370,8 +423,10 @@ def refresh(root, region, now=None, collect=collect_region, recover=False, news=
     # The Korean evening slots are scheduled on the same UTC date as their
     # Korean session. A delayed run can cross Korean midnight before UTC
     # midnight. The exchange calendar still has to verify that exact session.
-    study_time = now
-    if region == "kr" and now.astimezone(timezone.utc).date() < day:
+    study_time = collection_time
+    if report_date is not None:
+        day = report_date
+    elif region == "kr" and now.astimezone(timezone.utc).date() < day:
         day = now.astimezone(timezone.utc).date()
         study_time = datetime.combine(day, time.max, local_now.tzinfo)
     if region == "kr" and recover:
@@ -392,6 +447,10 @@ def refresh(root, region, now=None, collect=collect_region, recover=False, news=
             print(f"::warning::Publication date unavailable for {day}; study not created")
     if region == "kr" and completed_session and not report.is_file():
         market = study_snapshot(updated, config, study_time)
+        if report_date is not None and not any(row["region"] == "kr" and row["asOf"] == day.isoformat()
+                                                for row in market["indices"]):
+            print(f"::warning::{day}: {RAY_CLOSE_REQUEST}")
+            return None
         market["firstPublishedAt"] = now.isoformat()
         news_cutoff = min(local_now, datetime.combine(day, LAST_SLOT if recover else news_slot, KST))
         build(root, day, market=market, write_dashboard=False,
@@ -428,7 +487,7 @@ def refresh(root, region, now=None, collect=collect_region, recover=False, news=
 
     # build() regenerates a dated archive alias; the dashboard remains the
     # independent latest-by-region snapshot, never the dated study's snapshot.
-    if built or revisions or updated != snapshot:
+    if built or revisions or updated != snapshot and (report_date is None or current_revised):
         updated["checkedAt"] = result["checkedAt"]
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(updated, ensure_ascii=False, indent=2) + "\n")
@@ -486,11 +545,13 @@ if __name__ == "__main__":
     mode.add_argument("--region", choices=("kr", "us"))
     mode.add_argument("--news-date", type=date.fromisoformat)
     parser.add_argument("--recover", action="store_true")
+    parser.add_argument("--report-date", type=date.fromisoformat)
     parser.add_argument("--auto-news", action="store_true")
     args = parser.parse_args()
     if args.news_date is not None:
         refresh_dated_news(ROOT, args.news_date, news_learning_mode=True, automatic=args.auto_news)
     else:
-        report_day = refresh(ROOT, args.region, recover=args.recover, news_learning_mode=args.region == 'kr')
+        report_day = refresh(ROOT, args.region, recover=args.recover, news_learning_mode=args.region == 'kr',
+                             report_date=args.report_date)
         if report_day is not None:
             print(f"MARKET_DAILY_REPORT_DATE={report_day.isoformat()}")

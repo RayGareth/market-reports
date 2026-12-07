@@ -1,6 +1,13 @@
 name: Deploy latest public Market Daily
 on:
   workflow_call:
+    inputs:
+      purpose:
+        type: string
+        default: recovery
+      report_date:
+        type: string
+        default: ''
   workflow_dispatch:
   push:
     branches: [main]
@@ -16,6 +23,7 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main' && vars.MARKET_PAGES_DEPLOY == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     concurrency:
       group: market-daily-public-pages
       cancel-in-progress: false
@@ -26,51 +34,80 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.retry_deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
           persist-credentials: false
-      - name: Prepare public-only Pages artifact from latest main
+      - name: Compare latest main with public Pages
+        id: plan
+        env:
+          PURPOSE: ${{ inputs.purpose || 'recovery' }}
+          REPORT_DATE: ${{ inputs.report_date }}
         run: |
-          mkdir -p "$RUNNER_TEMP/market-pages/data"
-          cp index.html "$RUNNER_TEMP/market-pages/"
-          cp -R assets reports "$RUNNER_TEMP/market-pages/"
-          cp data/public-market.json "$RUNNER_TEMP/market-pages/data/"
+          bundle="$RUNNER_TEMP/market-pages"
+          mkdir -p "$bundle/data"
+          state=$(python3 scripts/check_pages_bundle.py --prepare "$bundle" --report-date "$REPORT_DATE")
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          echo "artifact=github-pages-$PURPOSE-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          if [[ "$state" == current ]]; then
+            echo "Pages already matches main; skipping upload and deployment."
+            exit 0
+          fi
+          cp index.html "$bundle/"
+          cp -R assets reports "$bundle/"
+          cp data/public-market.json "$bundle/data/"
       - uses: actions/upload-pages-artifact@v3
+        if: steps.plan.outputs.state != 'current'
         with:
+          name: ${{ steps.plan.outputs.artifact }}
           path: ${{ runner.temp }}/market-pages
-      - name: Confirm github-pages artifact for this run
+      - name: Confirm the named Pages artifact
+        id: confirm
+        if: steps.plan.outputs.state != 'current'
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          response=$(mktemp)
-          trap 'rm -f "$response"' EXIT
-          endpoint="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages"
-          for attempt in 1 2 3 4; do
-            if status=$(curl --silent --show-error --connect-timeout 3 --max-time 5 \
-              --header "Authorization: Bearer $GH_TOKEN" \
-              --header "Accept: application/vnd.github+json" \
-              --output "$response" --write-out '%{http_code}' "$endpoint"); then
-              if [[ "$status" == 200 ]]; then
-                if artifact_id=$(jq -er '[.artifacts[] | select(.name == "github-pages" and .expired == false)] | select(length == 1) | .[0].id' "$response"); then
-                  echo "Run $GITHUB_RUN_ID artifact $artifact_id confirmed (attempt $attempt)."
-                  exit 0
-                fi
-                detail=$(jq -c '{total_count, artifacts: [.artifacts[]? | {id, name, expired}]}' "$response" 2>/dev/null || head -c 400 "$response")
-              else
-                detail=$(jq -r '.message // empty' "$response" 2>/dev/null || head -c 400 "$response")
-              fi
-              echo "Artifact lookup $attempt/4: HTTP $status $detail"
-            else
-              echo "Artifact lookup $attempt/4: request failed (curl exit $?)."
-            fi
-            if (( attempt < 4 )); then sleep "$((attempt * 3))"; fi
-          done
-          echo "::error::Run $GITHUB_RUN_ID could not confirm one active github-pages artifact after 4 attempts. See the lookup responses above."
-          exit 1
+          ARTIFACT_NAME: ${{ steps.plan.outputs.artifact }}
+        run: bash scripts/confirm_pages_artifact.sh
       - name: Deploy approved public artifact
         id: deployment
+        if: steps.confirm.outcome == 'success'
+        continue-on-error: true
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ steps.plan.outputs.artifact }}
+      - name: Verify before a single deployment retry
+        id: retry
+        if: steps.confirm.outcome == 'failure' || steps.deployment.outcome == 'failure'
+        env:
+          REPORT_DATE: ${{ inputs.report_date }}
+        run: |
+          state=$(python3 scripts/check_pages_bundle.py --report-date "$REPORT_DATE")
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.retry.outputs.state != '' && steps.retry.outputs.state != 'current'
+        with:
+          name: ${{ steps.plan.outputs.artifact }}-retry
+          path: ${{ runner.temp }}/market-pages
+      - name: Confirm the retry Pages artifact
+        id: retry_confirm
+        if: steps.retry.outputs.state != '' && steps.retry.outputs.state != 'current'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_NAME: ${{ steps.plan.outputs.artifact }}-retry
+        run: bash scripts/confirm_pages_artifact.sh
+      - name: Retry deployment of the same public bundle once
+        id: retry_deployment
+        if: steps.retry_confirm.outcome == 'success'
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ steps.plan.outputs.artifact }}-retry
+      - name: Observe actual public Pages after deployment
+        if: >-
+          steps.plan.outputs.state == 'current' || steps.retry.outputs.state == 'current' ||
+          steps.deployment.outcome == 'success' || steps.retry_deployment.outcome == 'success'
+        env:
+          REPORT_DATE: ${{ inputs.report_date }}
+        run: python3 scripts/check_pages_bundle.py --observe --report-date "$REPORT_DATE"
