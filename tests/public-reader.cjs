@@ -8,6 +8,14 @@ const server=http.createServer((req,res)=>{
   try {res.setHeader('Content-Type',file.endsWith('.js')?'application/javascript':file.endsWith('.json')?'application/json':file.endsWith('.css')?'text/css':'text/html');res.end(fs.readFileSync(file));}
   catch{res.statusCode=404;res.end('Not found');}
 });
+async function checkLegacyQuiz(page){
+  const answer=await page.locator('#market-quiz').getAttribute('data-answer');
+  await page.locator(`input[value="${answer}"]`).check();await page.getByRole('button',{name:'정답 확인'}).click();
+  assert.match(await page.locator('#quiz-feedback').innerText(),/정답이야/);
+  await page.getByRole('button',{name:'다시 풀기'}).click();assert(await page.locator('#quiz-feedback').isHidden());
+  const wrong=String((Number(answer)+1)%3);await page.locator(`input[value="${wrong}"]`).check();await page.getByRole('button',{name:'정답 확인'}).click();
+  assert.match(await page.locator('#quiz-feedback').innerText(),/정답은/);
+}
 (async()=>{
  await new Promise(r=>server.listen(8765,'127.0.0.1',r));
  const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined,args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu']});
@@ -28,12 +36,19 @@ const server=http.createServer((req,res)=>{
   assert(page.url().endsWith(entries[0].url));
   assert.equal(await page.locator('.report-article > section').count(),4);
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'detail overflow '+width);
-  const answer=await page.locator('#market-quiz').getAttribute('data-answer');
-  await page.locator(`input[value="${answer}"]`).check();await page.getByRole('button',{name:'정답 확인'}).click();
-  assert.match(await page.locator('#quiz-feedback').innerText(),/정답이야/);
-  await page.getByRole('button',{name:'다시 풀기'}).click();assert(await page.locator('#quiz-feedback').isHidden());
-  const wrong=String((Number(answer)+1)%3);await page.locator(`input[value="${wrong}"]`).check();await page.getByRole('button',{name:'정답 확인'}).click();
-  assert.match(await page.locator('#quiz-feedback').innerText(),/정답은/);
+  const quiz=page.locator('.report-article > section').last();
+  if(await quiz.locator('#market-quiz').count()){
+   await checkLegacyQuiz(page);
+  }else{
+   const solutions=quiz.getByText('정답과 해설 보기',{exact:true});
+   if(await solutions.count()){
+    assert((await solutions.count())<=2);
+    await solutions.first().click();
+    assert(await quiz.locator('details[open]').first().isVisible());
+   }else{
+    assert.match(await quiz.innerText(),/확인 대기/);
+   }
+  }
   if(process.env.MARKET_SCREENSHOT_DIR){fs.mkdirSync(process.env.MARKET_SCREENSHOT_DIR,{recursive:true});await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:path.join(process.env.MARKET_SCREENSHOT_DIR,`public-detail-${width}.png`),fullPage:true});}
   await page.getByRole('link',{name:'← 아카이브로 돌아가기'}).click();
   await page.locator('.report-row').first().waitFor();assert.equal(await page.locator('.report-row').count(),entries.length);
@@ -54,6 +69,11 @@ const server=http.createServer((req,res)=>{
  // All dates resolve, contain only four sections, and have working relative assets.
  const page=await browser.newPage();
  for(const entry of entries){const r=await page.goto('http://127.0.0.1:8765/reports/'+entry.url);assert.equal(r.status(),200);assert.equal(await page.locator('.report-article > section').count(),4);}
+ const legacy=entries.find(entry=>fs.readFileSync(path.join(root,'reports',entry.url),'utf8').includes('id="market-quiz"'));
+ if(legacy){
+  await page.goto('http://127.0.0.1:8765/reports/'+legacy.url);
+  await checkLegacyQuiz(page);
+ }
  const nojs=await browser.newContext({javaScriptEnabled:false});const fallback=await nojs.newPage();await fallback.goto('http://127.0.0.1:8765/');await fallback.locator('.quick-access-action').click();assert(fallback.url().endsWith('/reports/latest.html'));assert.equal(await fallback.locator('.report-article > section').count(),4);await fallback.getByRole('link',{name:'← 아카이브로 돌아가기'}).click();assert(fallback.url().endsWith('/reports/'));
  await nojs.close();await browser.close();server.close();console.log(JSON.stringify(results));
 })().catch(e=>{console.error(e);server.close();process.exit(1)});
