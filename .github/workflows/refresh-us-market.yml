@@ -3,7 +3,7 @@ on:
   schedule:
     - cron: '0 23 * * 1-5' # Tuesday-Saturday 08:00 KST
     - cron: '0 5 * * 2-6' # Tuesday-Saturday 14:00 KST
-    - cron: '0 9 * * 2-6' # Tuesday-Saturday 18:00 KST
+    - cron: '7 10 * * 2-6' # Tuesday-Saturday 19:07 KST
   workflow_dispatch:
 permissions:
   contents: write
