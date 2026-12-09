@@ -303,7 +303,8 @@ def recover_missing_kr_study(root, now, config, collect, snapshot, news=None, sk
     return None
 
 
-def recover_kr_day(root, session, study_time, now, config, collect, snapshot, news, news_learning_mode):
+def recover_kr_day(root, session, study_time, now, config, collect, snapshot, news, news_learning_mode,
+                   *, allow_pending=False):
     current = dated_study(root, session)
     result = collect(config, "kr", existing=current.get("indices", []) if current else (),
                      now=study_time)
@@ -320,13 +321,14 @@ def recover_kr_day(root, session, study_time, now, config, collect, snapshot, ne
     # Newer U.S. data is excluded by the historical date filter.
     if not any(row["region"] == "kr" for row in historical["indices"]):
         print(f"::warning::{session}: {RAY_CLOSE_REQUEST}")
-        return None
+        if not allow_pending:
+            return None
     historical["firstPublishedAt"] = now.isoformat()
     build(root, session, market=historical, write_dashboard=False,
           section02=news(root, session, datetime.combine(session, LAST_SLOT, KST)) if news else None,
           news_learning_mode=news_learning_mode)
     record_first_manuscript(session, now)
-    print(f"Recovered missing Korean study for {session}; dashboard preserved")
+    print(f"Recovered missing Korean study for {session}")
     return session
 
 
@@ -334,6 +336,58 @@ def complete_kr_study(doc, day):
     return {row["id"] for row in (doc or {}).get("indices", [])
             if row["region"] == "kr" and row["asOf"] == day.isoformat()
             and row.get("verified") is True} == {"kospi", "kosdaq"}
+
+
+def update_recovered_kr_dashboard(path, snapshot, study, day, now):
+    """Apply the dated recovery to each eligible Korean dashboard row."""
+    if not study:
+        return
+    target = day.isoformat()
+    rows = {row["id"]: row for row in snapshot.get("indices", [])}
+    states = {state["id"]: state for state in snapshot.get("marketStatus", [])}
+    recovered = {row["id"]: row for row in study.get("indices", [])
+                 if row["region"] == "kr" and row["asOf"] == target}
+    for state in study.get("marketStatus", []):
+        if state["region"] != "kr" or state.get("expectedAsOf") != target:
+            continue
+        key = state["id"]
+        current = rows.get(key)
+        current_date = (current or {}).get("asOf", "")
+        current_state = states.get(key, {})
+        if current_date > target:
+            continue
+        candidate = recovered.get(key)
+        newer_state = (current_state.get("expectedAsOf") or "") > target
+        if current_date == target and current.get("verified") is True:
+            if state["status"] != "verified":
+                continue
+        if candidate and state["status"] in DISPLAY_STATES:
+            if (not newer_state and current_state.get("expectedAsOf") == target
+                    and current_state.get("status") == "disagreement" and state["status"] != "verified"):
+                continue
+            rows[key] = candidate
+        elif state["status"] in {"disagreement", "invalid"} and not newer_state:
+            if current_date == target and current.get("verificationStatus") == "pending":
+                del rows[key]
+        else:
+            continue
+        if not newer_state:
+            states[key] = state
+
+    updated = dict(snapshot, indices=[rows[key] for key in INSTRUMENTS if key in rows],
+                   marketStatus=[states[key] for key in INSTRUMENTS if key in states])
+    if updated == snapshot:
+        return
+    if any(row["region"] == "kr" and row["asOf"] == target for row in rows.values()):
+        updated["reportDate"] = max(snapshot.get("reportDate", ""), target)
+    updated["checkedAt"] = now.isoformat()
+    document = make_doc(day)
+    document.update(indices=updated["indices"] + updated.get("lastVerifiedUs", []),
+                    distribution=updated.get("distribution", []))
+    validate(document)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(updated, ensure_ascii=False, indent=2) + "\n")
+    print(f"Publication {day}: dashboard reconciled with recovered Korean closes")
 
 
 def select_kr_day(root, now, *, recover=False, explicit=None):
@@ -377,11 +431,13 @@ def refresh(root, region, now=None, collect=collect_region, recover=False, news=
             raise ValueError(f"Korean session not completed: {report_date}")
         current = dated_study(root, report_date)
         if complete_kr_study(current, report_date):
+            update_recovered_kr_dashboard(path, snapshot, current, report_date, now)
             print(f"Publication {report_date}: both Korean closes already verified")
             return report_date
         if recover or report_date < day:
             recovered = recover_kr_day(root, report_date, collection_time, now, config, collect,
-                                       snapshot, news, news_learning_mode)
+                                       snapshot, news, news_learning_mode, allow_pending=True)
+            update_recovered_kr_dashboard(path, snapshot, dated_study(root, report_date), report_date, now)
             return recovered or (report_date if current else None)
         # Reuse the dated edition's verified rows when the dashboard has moved on.
         prior_rows = (current or {}).get("indices", [])
@@ -447,10 +503,6 @@ def refresh(root, region, now=None, collect=collect_region, recover=False, news=
             print(f"::warning::Publication date unavailable for {day}; study not created")
     if region == "kr" and completed_session and not report.is_file():
         market = study_snapshot(updated, config, study_time)
-        if report_date is not None and not any(row["region"] == "kr" and row["asOf"] == day.isoformat()
-                                                for row in market["indices"]):
-            print(f"::warning::{day}: {RAY_CLOSE_REQUEST}")
-            return None
         market["firstPublishedAt"] = now.isoformat()
         news_cutoff = min(local_now, datetime.combine(day, LAST_SLOT if recover else news_slot, KST))
         build(root, day, market=market, write_dashboard=False,

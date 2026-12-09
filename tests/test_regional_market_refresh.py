@@ -14,7 +14,7 @@ from scripts.build_public_reports import build, generate, make_doc, market_close
 from scripts.market_close import collect_region, session_close
 from scripts.market_sources import Bar
 from scripts.publish_public_study import publish
-from scripts.refresh_public_market import refresh, revise_dated_study
+from scripts.refresh_public_market import dated_study, refresh, revise_dated_study
 
 ROOT = Path(__file__).resolve().parents[1]
 REVIEWED = "2026-12-31"
@@ -695,6 +695,11 @@ class RegionalRefreshTests(unittest.TestCase):
             target = date(2026, 11, 11)
             build(repo, date(2026, 11, 10))
             path = repo / "data/public-market.json"
+            dashboard = json.loads(path.read_text())
+            result = collect(configuration(), "kr", now=now)
+            dashboard.update(indices=result["indices"], marketStatus=result["marketStatus"],
+                             reportDate="2026-11-12")
+            path.write_text(json.dumps(dashboard, ensure_ascii=False, indent=2) + "\n")
             original = path.read_bytes()
             self.assertEqual(refresh(repo, "kr", now, collect, recover=True, report_date=target,
                                      news_learning_mode=True), target)
@@ -705,6 +710,78 @@ class RegionalRefreshTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), original)
             self.assertEqual(refresh(repo, "kr", now, lambda *args, **kwargs: self.fail("fetched verified quotes"),
                                      recover=True, report_date=target), target)
+
+    def test_managed_kr_publishes_learning_edition_without_closes(self):
+        target = date(2026, 11, 11)
+        for recover, now in (
+            (False, datetime.fromisoformat("2026-11-11T09:00:00+00:00")),
+            (True, datetime.fromisoformat("2026-11-12T11:00:00+00:00")),
+        ):
+            with self.subTest(recover=recover), tempfile.TemporaryDirectory() as temp:
+                repo = Path(temp)
+                (repo / "config").mkdir()
+                (repo / "config/market-sources.json").write_text(json.dumps(configuration()))
+                build(repo, date(2026, 11, 10))
+
+                def no_kr_closes(config, region, existing, now):
+                    sources = {name: Source(missing=("kospi", "kosdaq"), day=target,
+                                            previous=date(2026, 11, 10))
+                               for name in ("yahoo", "naver")}
+                    return collect(config, region, existing, now, adapters=sources)
+
+                self.assertEqual(refresh(repo, "kr", now, no_kr_closes, recover=recover,
+                                         report_date=target, news_learning_mode=True), target)
+                doc_path = repo / f"content/daily/{target}.json"
+                initial = json.loads(doc_path.read_text())
+                self.assertEqual(initial["learningMode"], "news")
+                self.assertFalse(any(row["region"] == "kr" for row in initial["indices"]))
+                original = (repo / f"reports/daily/{target}.html").read_bytes()
+                self.assertEqual(refresh(repo, "kr", now, collect, recover=recover,
+                                         report_date=target, news_learning_mode=True), target)
+                latest = dated_study(repo, target)
+                self.assertEqual(latest["revision"], 1)
+                self.assertEqual({row["id"] for row in latest["indices"] if row["region"] == "kr"},
+                                 {"kospi", "kosdaq"})
+                self.assertEqual((repo / f"reports/daily/{target}.html").read_bytes(), original)
+
+    def test_managed_past_recovery_updates_each_dashboard_index_by_date(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            (repo / "config").mkdir()
+            (repo / "config/market-sources.json").write_text(json.dumps(configuration()))
+            target = date(2026, 11, 11)
+            now = datetime.fromisoformat("2026-11-12T11:00:00+00:00")
+            build(repo, date(2026, 11, 10))
+            path = repo / "data/public-market.json"
+            dashboard = json.loads(path.read_text())
+            older = collect(configuration(), "kr", now=now - timedelta(days=2))
+            newer = collect(configuration(), "kr", now=now)
+            us = collect(configuration(), "us")
+            dashboard.update(
+                reportDate="2026-11-12",
+                indices=[older["indices"][0], newer["indices"][1]] + us["indices"],
+                marketStatus=[older["marketStatus"][0], newer["marketStatus"][1]] + us["marketStatus"],
+            )
+            path.write_text(json.dumps(dashboard))
+
+            def yahoo_only(config, region, existing, now):
+                previous = date(2026, 11, 10)
+                sources = {"yahoo": Source(day=target, previous=previous),
+                           "naver": Source(missing=("kospi", "kosdaq"), day=target, previous=previous)}
+                return collect(config, region, existing, now, adapters=sources)
+
+            self.assertEqual(refresh(repo, "kr", now, yahoo_only, recover=True, report_date=target), target)
+            provisional = json.loads(path.read_text())
+            self.assertEqual(provisional["indices"][0]["asOf"], str(target))
+            self.assertFalse(provisional["indices"][0]["verified"])
+            self.assertEqual(refresh(repo, "kr", now, collect, recover=True, report_date=target), target)
+            updated = json.loads(path.read_text())
+            self.assertEqual(updated["reportDate"], "2026-11-12")
+            self.assertEqual(updated["indices"][0]["asOf"], str(target))
+            self.assertTrue(updated["indices"][0]["verified"])
+            self.assertEqual(updated["marketStatus"][0]["expectedAsOf"], str(target))
+            self.assertEqual(updated["indices"][1:], dashboard["indices"][1:])
+            self.assertEqual(updated["marketStatus"][1:], dashboard["marketStatus"][1:])
 
     def test_kr_morning_slot_backfills_older_gap_without_replacing_latest(self):
         with tempfile.TemporaryDirectory() as temp:
