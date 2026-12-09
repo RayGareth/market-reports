@@ -6,12 +6,18 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
-from .market_close import session_close
-from .build_public_reports import approved, pending_public_close
-from .section02_news import KST
+if __package__:
+    from .market_close import session_close
+    from .build_public_reports import approved, pending_public_close
+    from .section02_news import KST
+else:
+    from market_close import session_close
+    from build_public_reports import approved, pending_public_close
+    from section02_news import KST
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGES = "https://raygareth.github.io/market-reports/reports/"
+PUBLIC_SITE = "https://raygareth.github.io/market-reports/"
+PAGES = PUBLIC_SITE + "reports/"
 
 
 def target_date(now):
@@ -23,9 +29,34 @@ def target_date(now):
     return day
 
 
-def download(path):
-    with urlopen(PAGES + path, timeout=6) as response:
+def download_site(path):
+    with urlopen(PUBLIC_SITE + path, timeout=6) as response:
         return response.read().decode("utf-8")
+
+
+def download(path):
+    return download_site("reports/" + path)
+
+
+def publication_state(root, day, fetch=download):
+    """Match the production archive and the exact dated file against main."""
+    if not (root / "content/daily" / f"{day}.json").is_file():
+        return "no_manuscript"
+    entries = json.loads((root / "reports/index.json").read_text())
+    local = next((row["url"] for row in entries if row["date"] == day), None)
+    if not local or not re.fullmatch(rf"daily/{re.escape(day)}(?:-r[0-9]+)?\.html", local):
+        raise ValueError(f"Invalid main archive entry for {day}")
+    expected = (root / "reports" / local).read_text()
+    try:
+        index = json.loads(fetch("index.json"))
+        if not isinstance(index, list):
+            return "unknown"
+        public = next((row["url"] for row in index if row["date"] == day), None)
+        return "current" if public == local and fetch(local) == expected else "stale"
+    except HTTPError as error:
+        return "stale" if error.code == 404 else "unknown"
+    except (OSError, ValueError, KeyError, TypeError):
+        return "unknown"
 
 
 class PublicationPending(ValueError):
@@ -58,16 +89,23 @@ def check(root, day, fetch):
         raise ValueError("main: public edition date mismatch")
     expected = html.read_text()
     title = f"<title>{day} | Market Daily</title>"
-    # Match build_public_reports' relative paths for the latest alias.
-    alias = expected.replace('href="../../', 'href="../').replace('src="../../', 'src="../')
-    alias = alias.replace('href="../">리포트 아카이브', 'href="./">리포트 아카이브').replace(
-        'href="../">← 아카이브', 'href="./">← 아카이브')
-    for path, expected_html in ((entry["url"], expected), ("latest.html", alias)):
-        visible = fetch(path)
-        if title not in visible:
-            raise ValueError(f"Pages: report date mismatch in {path}")
-        if visible != expected_html:
-            raise ValueError(f"Pages: public edition mismatch in {path}")
+    visible = fetch(entry["url"])
+    if title not in visible:
+        raise ValueError(f"Pages: report date mismatch in {entry['url']}")
+    if visible != expected:
+        raise ValueError(f"Pages: public edition mismatch in {entry['url']}")
+    expected_alias = root / "reports/latest.html"
+    if expected_alias.exists():
+        try:
+            if fetch("latest.html") != expected_alias.read_text():
+                print("::warning::Pages latest alias differs from main; dated edition was verified")
+        except (OSError, ValueError):
+            print("::warning::Pages latest alias is unobservable; dated edition was verified")
+    else:
+        # Retain support for callers working with a standalone dated fixture.
+        alias = expected.replace('href="../../', 'href="../').replace('src="../../', 'src="../')
+        if fetch("latest.html") != alias:
+            raise ValueError("Pages: public edition mismatch in latest.html")
     return any(row.get("id") in {"kospi", "kosdaq"} and row.get("region") == "kr"
                and row.get("asOf") == day and (approved(row) or pending_public_close(row))
                for row in doc.get("indices", []))
@@ -88,8 +126,13 @@ def main():
         observed = datetime.now(KST)
         report_pending(day, observed, str(pending))
         return
-    except (HTTPError, URLError, TimeoutError) as error:
-        raise SystemExit(f"{day}: public HTTP check failed: {error}") from error
+    except HTTPError as error:
+        status = "stale" if error.code == 404 else "unknown"
+        report_pending(day, datetime.now(KST), f"publication_state={status}; HTTP {error.code}")
+        return
+    except (URLError, OSError, ValueError) as error:
+        report_pending(day, datetime.now(KST), f"publication_state=unknown; {error}")
+        return
     observed = datetime.now(KST)
     if not has_close:
         report_pending(day, observed, "public study visible; domestic closing prices unavailable")

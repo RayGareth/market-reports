@@ -4,7 +4,7 @@ import os
 import re
 import subprocess
 import tempfile
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 OUTPUTS = ['content/daily', 'reports/daily', 'reports/index.json', 'reports/latest.html', 'data/public-market.json']
@@ -15,8 +15,17 @@ def git(repo, *args, check=True):
         raise RuntimeError('Git publication operation failed; no remote overwrite attempted')
     return result
 
-def publish(repo, attempts=3, before_push=None, build_args=(), region=None, recover=False, news_date=None, auto_news=False):
+def publish(repo, attempts=3, before_push=None, build_args=(), region=None, recover=False, news_date=None,
+            auto_news=False, managed_kr=False, report_date=None):
     repo = Path(repo).resolve()
+    target = None
+    if managed_kr:
+        if __package__:
+            from .refresh_public_market import select_kr_day
+            from .check_publication import publication_state
+        else:
+            from refresh_public_market import select_kr_day
+            from check_publication import publication_state
     for attempt in range(attempts):
         git(repo, 'fetch', 'origin', 'main')
         head = git(repo, 'rev-parse', 'FETCH_HEAD').stdout.strip()
@@ -24,6 +33,19 @@ def publish(repo, attempts=3, before_push=None, build_args=(), region=None, reco
             work = Path(tmp) / 'checkout'
             git(repo, 'worktree', 'add', '--detach', str(work), head)
             try:
+                if managed_kr:
+                    if attempt == 0:
+                        target = select_kr_day(work, datetime.now(timezone.utc), recover=recover, explicit=report_date)
+                    if target is None:
+                        print("Publication: no completed session for this run's role")
+                        return head
+                    state = publication_state(work, target.isoformat())
+                    print(f"Publication {target}: pages={state}; mode={'recover' if recover else 'daily'}")
+                    if state in {'stale', 'unknown'}:
+                        # The shared Pages job rechecks the latest main snapshot under its lock.
+                        write_run_outputs(f'MARKET_DAILY_REPORT_DATE={target}', region, False,
+                                          changed=False, pages_only=True)
+                        return head
                 if news_date is not None:
                     command = ['scripts/refresh_public_market.py', '--news-date', news_date.isoformat()]
                     if auto_news:
@@ -32,6 +54,8 @@ def publish(repo, attempts=3, before_push=None, build_args=(), region=None, reco
                     command = ['scripts/refresh_public_market.py', '--region', region]
                     if recover and region == 'kr':
                         command.append('--recover')
+                    if target is not None:
+                        command.extend(('--report-date', target.isoformat()))
                 else:
                     command = ['scripts/build_public_reports.py', *build_args]
                 result = subprocess.run([os.environ.get('PYTHON', 'python3'), *command],
@@ -61,8 +85,10 @@ def publish(repo, attempts=3, before_push=None, build_args=(), region=None, reco
                 git(repo, 'worktree', 'remove', '--force', str(work), check=False)
     raise RuntimeError('Publication could not fast-forward; existing remote reports are preserved')
 
-def write_run_outputs(stdout, region, auto_news, *, changed):
+def write_run_outputs(stdout, region, auto_news, *, changed, pages_only=False):
     outputs = []
+    if pages_only:
+        outputs.append('pages_only=true')
     if auto_news:
         outputs.append(f'changed={str(changed).lower()}')
     if region == 'kr':
@@ -83,8 +109,12 @@ if __name__ == '__main__':
     mode.add_argument('--region', choices=('kr', 'us'))
     mode.add_argument('--news-date', type=date.fromisoformat)
     parser.add_argument('--recover', action='store_true')
+    parser.add_argument('--report-date', type=date.fromisoformat)
     parser.add_argument('--auto-news', action='store_true')
     args = parser.parse_args()
+    if args.report_date and args.region != 'kr':
+        parser.error('--report-date requires --region kr')
     print('Published public revision:', publish(Path(__file__).resolve().parents[1],
                                                region=args.region, recover=args.recover, news_date=args.news_date,
-                                               auto_news=args.auto_news))
+                                               auto_news=args.auto_news, managed_kr=args.region == 'kr',
+                                               report_date=args.report_date))

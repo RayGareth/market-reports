@@ -1,0 +1,108 @@
+"""Focused tests for trading-date and Pages recovery routing."""
+import json
+import tempfile
+import unittest
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.error import HTTPError, URLError
+from unittest.mock import patch
+
+from scripts import publish_public_study
+from scripts.check_pages_bundle import MANIFEST, observe_bundle
+from scripts.check_publication import publication_state
+from scripts.refresh_public_market import select_kr_day
+from scripts.section02_news import KST
+
+
+class PublicationRoutingTests(unittest.TestCase):
+    def test_morning_role_does_not_take_current_evening_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "config").mkdir()
+            (root / "config/market-sources.json").write_text('{"calendarReviewedThrough":"2026-12-31"}')
+            now = datetime(2026, 12, 7, 20, tzinfo=KST)
+
+            def calendar(exchange, clock, reviewed_through):
+                day = clock.astimezone(KST).date()
+                while day.weekday() >= 5:
+                    day -= timedelta(days=1)
+                return day, day - timedelta(days=1), clock
+
+            with patch("scripts.refresh_public_market.session_close", side_effect=calendar):
+                self.assertEqual(select_kr_day(root, now, recover=True), date(2026, 12, 4))
+                self.assertEqual(select_kr_day(root, now), date(2026, 12, 7))
+                with self.assertRaisesRegex(ValueError, "outside"):
+                    select_kr_day(root, now, recover=True, explicit=now.date())
+
+    def test_public_probe_distinguishes_missing_stale_and_unobservable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            day, url = "2026-12-04", "daily/2026-12-04.html"
+            self.assertEqual(publication_state(root, day), "no_manuscript")
+            (root / "content/daily").mkdir(parents=True)
+            (root / f"content/daily/{day}.json").write_text("{}")
+            (root / "reports/daily").mkdir(parents=True)
+            index = json.dumps([{"date": day, "url": url}])
+            (root / "reports/index.json").write_text(index)
+            (root / "reports" / url).write_text("current")
+            self.assertEqual(publication_state(root, day, {"index.json": index, url: "current"}.__getitem__), "current")
+            self.assertEqual(publication_state(root, day, lambda path: "[]"), "stale")
+
+            def missing(path):
+                raise HTTPError(path, 404, "missing", None, None)
+
+            def unavailable(path):
+                raise URLError("timeout")
+
+            self.assertEqual(publication_state(root, day, missing), "stale")
+            self.assertEqual(publication_state(root, day, unavailable), "unknown")
+
+    def test_missing_public_edition_routes_to_pages_without_collection(self):
+        for state in ("stale", "unknown"):
+            with (
+                self.subTest(state=state),
+                patch("scripts.refresh_public_market.select_kr_day", return_value=date(2026, 12, 4)),
+                patch("scripts.check_publication.publication_state", return_value=state),
+                patch.object(publish_public_study, "git", return_value=SimpleNamespace(stdout="current-head")),
+                patch.object(publish_public_study, "write_run_outputs") as output,
+                patch.object(publish_public_study.subprocess, "run", side_effect=AssertionError("collector started")),
+            ):
+                self.assertEqual(publish_public_study.publish(".", region="kr", managed_kr=True), "current-head")
+                output.assert_called_once_with("MARKET_DAILY_REPORT_DATE=2026-12-04", "kr", False,
+                                               changed=False, pages_only=True)
+
+    def test_fast_forward_retry_keeps_the_original_report_date(self):
+        attempts = []
+
+        def git_work(repo, *args, **kwargs):
+            if "push" in args:
+                return SimpleNamespace(returncode=1 if len(attempts) == 1 else 0, stdout="")
+            return SimpleNamespace(returncode=1 if "diff" in args else 0, stdout="head")
+
+        def run(command, **kwargs):
+            attempts.append(command)
+            return SimpleNamespace(returncode=0, stdout="MARKET_DAILY_REPORT_DATE=2026-12-04")
+
+        with (
+            patch("scripts.refresh_public_market.select_kr_day", return_value=date(2026, 12, 4)) as select,
+            patch("scripts.check_publication.publication_state", return_value="no_manuscript"),
+            patch.object(publish_public_study, "git", side_effect=git_work),
+            patch.object(publish_public_study.subprocess, "run", side_effect=run),
+        ):
+            self.assertEqual(publish_public_study.publish(".", region="kr", managed_kr=True), "head")
+        self.assertEqual(select.call_count, 1)
+        self.assertEqual([command[-2:] for command in attempts], [["--report-date", "2026-12-04"]] * 2)
+
+    def test_bundle_marker_alone_cannot_confirm_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "reports").mkdir()
+            (root / "data").mkdir()
+            files = ("reports/index.json", "reports/latest.html", "data/public-market.json")
+            for path in files:
+                (root / path).write_text(path)
+            responses = {MANIFEST: '{"bundle":"expected"}'} | {path: path for path in files}
+            self.assertEqual(observe_bundle(root, "expected", responses.__getitem__), "current")
+            responses["reports/latest.html"] = "old page"
+            self.assertEqual(observe_bundle(root, "expected", responses.__getitem__), "stale")
