@@ -2,10 +2,7 @@ name: Public Daily Study at 18 KST
 on:
   schedule:
     - cron: '7 8 * * 1-5' # 17:07 KST first attempt
-    - cron: '0 9 * * 1-5'
-    - cron: '15 9 * * 1-5'
-    - cron: '30 9 * * 1-5'
-    - cron: '47 9 * * 1-5' # 18:47 KST backup; SECTION 02 cutoff stays 18:30
+    - cron: '37 9 * * 1-5' # 18:37 KST follow-up; SECTION 02 cutoff stays 18:30
     - cron: '40 22 * * 1-5' # Tuesday-Saturday 07:40 KST, prior-session recovery
   workflow_dispatch:
     inputs:
@@ -78,7 +75,7 @@ jobs:
       ${{ !cancelled() && needs.publish.result == 'success' &&
           (needs.deploy.result == 'success' || needs.deploy.result == 'skipped') &&
           needs.publish.outputs.report_date != '' && github.event_name == 'schedule' &&
-          (github.event.schedule == '47 9 * * 1-5' || github.event.schedule == '40 22 * * 1-5') }}
+          (github.event.schedule == '37 9 * * 1-5' || github.event.schedule == '40 22 * * 1-5') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
