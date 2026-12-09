@@ -14,11 +14,22 @@ jobs:
         with:
           persist-credentials: false
       - name: Prepare economic news review drafts
+        id: candidates
         run: |
+          printf 'started_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
           python3 scripts/section02_news.py --editorial-candidates > "$RUNNER_TEMP/market-news-candidates.json"
           jq -r '.outcomes | to_entries[] | "\(.key) \(.value)"' "$RUNNER_TEMP/market-news-candidates.json"
       - uses: actions/upload-artifact@v4
+        id: upload
         with:
           name: market-news-review
           path: ${{ runner.temp }}/market-news-candidates.json
           retention-days: 3
+      - name: Summarize news candidates for editorial review
+        if: ${{ !cancelled() }}
+        env:
+          CANDIDATES_OUTCOME: ${{ steps.candidates.outcome }}
+          CANDIDATES_STARTED_AT: ${{ steps.candidates.outputs.started_at }}
+          CANDIDATES_ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+        run: |
+          python3 scripts/summarize_news_candidates.py "$RUNNER_TEMP/market-news-candidates.json" >> "$GITHUB_STEP_SUMMARY"
