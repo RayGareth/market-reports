@@ -356,11 +356,22 @@ def render_news_learning(news):
                     f'<p>{esc(lesson["example"])}</p></div>' for lesson in lessons)
     cards = []
     for quiz in quizzes:
-        options = ''.join(f'<li>{esc(option)}</li>' for option in quiz['options'])
-        answer = quiz['options'][quiz['answer']]
-        cards.append(f'<div class="reading-item"><h3>{esc(quiz["question"])}</h3><ol>{options}</ol>'
-                     f'<details><summary>정답과 해설 보기</summary><p>정답 · {esc(answer)}</p>'
-                     f'<p>{esc(quiz["explanation"])}</p></details></div>')
+        options = ''.join(
+            f'<label class="quiz-option"><input type="radio" name="answer" value="{i}" required>'
+            f'<span>{esc(option)}</span></label>'
+            for i, option in enumerate(quiz['options'])
+        )
+        cards.append(
+            f'<div class="reading-item"><form class="market-quiz" data-interactive-quiz '
+            f'data-answer="{quiz["answer"]}"><fieldset><legend>{esc(quiz["question"])}</legend>{options}</fieldset>'
+            '<div class="quiz-controls"><button class="button" type="submit" disabled>정답 및 해설 확인</button>'
+            '<button class="button-ghost" type="reset">다시 풀기</button></div>'
+            f'<div class="quiz-feedback" role="status" aria-live="polite" '
+            f'data-explanation="{esc(quiz["explanation"])}" hidden></div></form>'
+            '<noscript><details><summary>정답과 해설 보기</summary>'
+            f'<p>정답 · {esc(quiz["options"][quiz["answer"]])}</p>'
+            f'<p>{esc(quiz["explanation"])}</p></details></noscript></div>'
+        )
     return study, ''.join(cards)
 
 
