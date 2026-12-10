@@ -228,3 +228,5 @@ body{background:#f7f5ef}
 #market-metrics .market-source-notes summary{line-height:1.35;padding:12px 0}
 #market-metrics .market-source-row{padding:0 0 8px;border-bottom:0}
 @media(max-width:350px){#market-metrics .metric .metric-date{font-size:10px}}
+
+[data-interactive-quiz] .quiz-controls button:disabled{opacity:.55;cursor:not-allowed}

@@ -44,7 +44,7 @@ class NewsLedLearningTests(unittest.TestCase):
             revision = (root / f"reports/daily/{DAY}-r001.html").read_text()
             self.assertEqual(original.read_bytes(), original_bytes)
             self.assertEqual(revision.count("뉴스와 연결해 보기"), 2)
-            self.assertEqual(revision.count("정답과 해설 보기"), 2)
+            self.assertEqual(revision.count("정답 및 해설 확인"), 2)
             self.assertIn("설비투자 보조금", revision)
             self.assertIn("부산항만공사 사업 발표", revision)
             self.assertFalse(supplement_news(root, DAY, CUTOFF, NOW, news, news_learning_mode=True))
