@@ -390,12 +390,18 @@ def update_recovered_kr_dashboard(path, snapshot, study, day, now):
     print(f"Publication {day}: dashboard reconciled with recovered Korean closes")
 
 
-def select_kr_day(root, now, *, recover=False, explicit=None):
+def select_kr_day(root, now, *, recover=False, explicit=None, missing_only=False):
     """Choose one completed session for this invocation, without assuming its cron date."""
     today = now.astimezone(KST).date()
     config = json.loads((root / "config/market-sources.json").read_text())
     if explicit and (explicit > today or recover and explicit == today):
         raise ValueError(f"Korean session outside this run's role: {explicit}")
+    if missing_only:
+        # Detect the market close without the existing 30-minute quote readiness buffer.
+        closed_today = session_close("XKRX", now + timedelta(minutes=30),
+                                     config["calendarReviewedThrough"])[0] == today
+        if closed_today:
+            return None
     days = [explicit or today] if explicit or not recover else [
         today - timedelta(days=offset) for offset in range(1, REVISION_WINDOW + 1)
     ]
@@ -405,7 +411,10 @@ def select_kr_day(root, now, *, recover=False, explicit=None):
         completed, _, _ = session_close("XKRX", as_of, config["calendarReviewedThrough"])
         if completed != day:
             continue
-        if not recover or explicit or not complete_kr_study(dated_study(root, day), day):
+        study = dated_study(root, day) if recover and not explicit else None
+        if missing_only and study is not None:
+            continue
+        if not recover or explicit or missing_only or not complete_kr_study(study, day):
             return day
         latest = latest or day
     if explicit:

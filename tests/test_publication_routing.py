@@ -35,6 +35,55 @@ class PublicationRoutingTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "outside"):
                     select_kr_day(root, now, recover=True, explicit=now.date())
 
+    def test_delayed_recovery_selects_only_a_missing_completed_study(self):
+        day = date(2026, 12, 10)
+        previous = day - timedelta(days=1)
+
+        def session(_exchange, clock, _reviewed):
+            target = clock.astimezone(KST)
+            completed = target.date() - timedelta(days=target.hour < 16)
+            return completed, completed - timedelta(days=1), clock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "config").mkdir()
+            (root / "config/market-sources.json").write_text('{"calendarReviewedThrough":"2026-12-31"}')
+            morning = datetime(2026, 12, 10, 9, tzinfo=KST)
+            with (
+                patch("scripts.refresh_public_market.session_close", side_effect=session),
+                patch("scripts.refresh_public_market.dated_study", side_effect=lambda root, day: (
+                    None if day == previous else {})),
+            ):
+                self.assertIsNone(select_kr_day(root, morning))
+                self.assertEqual(select_kr_day(root, morning, recover=True, missing_only=True), previous)
+                in_buffer = morning.replace(hour=15, minute=45)
+                self.assertIsNone(select_kr_day(root, in_buffer))
+                self.assertIsNone(select_kr_day(root, in_buffer, recover=True, missing_only=True))
+                self.assertEqual(select_kr_day(root, morning.replace(hour=18)), day)
+            with (
+                patch("scripts.refresh_public_market.session_close", side_effect=session),
+                patch("scripts.refresh_public_market.dated_study", return_value={}),
+            ):
+                self.assertIsNone(select_kr_day(root, morning, recover=True, missing_only=True))
+
+    def test_delayed_recovery_preserves_the_selected_date_for_pages_and_news(self):
+        previous = date(2026, 12, 9)
+        with (
+            patch("scripts.refresh_public_market.select_kr_day", side_effect=[None, previous]) as select,
+            patch("scripts.check_publication.publication_state", return_value="stale") as public_state,
+            patch.object(publish_public_study, "git", return_value=SimpleNamespace(stdout="current-head")),
+            patch.object(publish_public_study.subprocess, "run", side_effect=AssertionError("collector started")),
+            tempfile.TemporaryDirectory() as folder,
+        ):
+            output = Path(folder) / "output"
+            with patch.dict("os.environ", {"GITHUB_OUTPUT": str(output)}):
+                self.assertEqual(publish_public_study.publish(".", region="kr", managed_kr=True,
+                                                              recover_before_close=True), "current-head")
+            self.assertEqual(select.call_args.kwargs, {"recover": True, "missing_only": True})
+            self.assertEqual(public_state.call_args.args[1], previous.isoformat())
+            self.assertEqual(dict(line.split("=", 1) for line in output.read_text().splitlines()),
+                             {"delayed_recovery": "true", "pages_only": "true", "report_date": "2026-12-09"})
+
     def test_public_probe_distinguishes_missing_stale_and_unobservable(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
