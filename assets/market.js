@@ -1,6 +1,11 @@
 (() => {
   const names = ['KOSPI', 'KOSDAQ', 'S&P 500', 'NASDAQ'];
-  const usSources = new Map([['sp500', ['S&P 500', 'GSPC']], ['nasdaq', ['NASDAQ', 'IXIC']]]);
+  const instruments = new Map([
+    ['kospi', ['KOSPI', 'kr', 'KS11']],
+    ['kosdaq', ['KOSDAQ', 'kr', 'KQ11']],
+    ['sp500', ['S&P 500', 'us', 'GSPC']],
+    ['nasdaq', ['NASDAQ', 'us', 'IXIC']],
+  ]);
   const labels = {
     verification_unavailable: '비교 출처의 검증 자료가 없습니다',
     source_unavailable: '연결된 데이터 출처가 없습니다',
@@ -25,11 +30,17 @@
     node.className = className;
     return node;
   };
-  const isPendingUs = item => {
-    const instrument = usSources.get(item.id);
-    return instrument && item.name === instrument[0] && item.region === 'us' &&
+  const isPendingClose = (item, states) => {
+    const instrument = instruments.get(item.id);
+    if (!instrument) return false;
+    const [name, region, yahooCode] = instrument;
+    const sourceAllowed = item.source === `https://finance.yahoo.com/quote/%5E${yahooCode}/history/` ||
+      (region === 'kr' && item.source === `https://finance.naver.com/sise/sise_index_day.naver?code=${name}`);
+    const state = region === 'kr' && states.find(state => state.id === item.id && state.region === region);
+    if (state?.expectedAsOf && (item.asOf > state.expectedAsOf ||
+        (item.asOf === state.expectedAsOf && state.status !== 'single_source'))) return false;
+    return item.name === name && item.region === region && sourceAllowed &&
       item.verified === false && item.validated === true && item.verificationStatus === 'pending' &&
-      item.source === `https://finance.yahoo.com/quote/%5E${instrument[1]}/history/` &&
       !item.verificationSource && !item.verificationSourceName && !item.verifiedAt &&
       /^20\d{2}-\d{2}-\d{2}$/.test(item.previousAsOf) && item.previousAsOf < item.asOf &&
       [item.closeAt, item.collectedAt].every(value => /(?:Z|[+-]\d{2}:\d{2})$/.test(value)) &&
@@ -110,7 +121,7 @@
     card.append(notes);
     if (reviewing) {
       card.append(element('small', `재검토 중 · ${state.expectedAsOf}`, 'metric-validation'));
-    } else if (us && item && !privatePreview) {
+    } else if (item && !privatePreview) {
       card.append(element('small', validation, 'metric-validation'));
     }
     return card;
@@ -129,7 +140,7 @@
         checkedAt = data.checkedAt;
         states = Array.isArray(data.marketStatus) ? data.marketStatus : [];
         indices = (Array.isArray(data.indices) ? data.indices : []).filter(x =>
-          (x.verified === true || isPendingUs(x)) && /^https:\/\//.test(x.source) &&
+          (x.verified === true || isPendingClose(x, states)) && /^https:\/\//.test(x.source) &&
           x.publication?.status !== 'private_only' &&
           Number.isFinite(x.close) && x.close > 0 && Number.isFinite(x.changePct) &&
           /^20\d{2}-\d{2}-\d{2}$/.test(x.asOf));
