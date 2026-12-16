@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 4,
+  "date": "2026-12-15",
+  "publication": "original_study",
+  "edition": "daily-study",
+  "indices": [
+    {
+      "id": "kospi",
+      "name": "KOSPI",
+      "region": "kr",
+      "asOf": "2026-12-15",
+      "previousAsOf": "2026-12-14",
+      "close": 5010.04,
+      "changePct": -2.36,
+      "source": "https://finance.naver.com/sise/sise_index_day.naver?code=KOSPI",
+      "sourceName": "네이버 금융",
+      "closeAt": "2026-12-15T06:30:00+00:00",
+      "collectedAt": "2026-12-15T16:14:48.592443+00:00",
+      "verified": false,
+      "validated": true,
+      "verificationStatus": "pending"
+    },
+    {
+      "id": "kosdaq",
+      "name": "KOSDAQ",
+      "region": "kr",
+      "asOf": "2026-12-15",
+      "previousAsOf": "2026-12-14",
+      "close": 740.52,
+      "changePct": 0.86,
+      "source": "https://finance.naver.com/sise/sise_index_day.naver?code=KOSDAQ",
+      "sourceName": "네이버 금융",
+      "closeAt": "2026-12-15T06:30:00+00:00",
+      "collectedAt": "2026-12-15T16:14:49.296356+00:00",
+      "verified": false,
+      "validated": true,
+      "verificationStatus": "pending"
+    }
+  ],
+  "distribution": [],
+  "issues": [],
+  "learningMode": "news",
+  "headline": "2026-12-15 · 오늘의 시장과 경제 뉴스",
+  "summary": "확정 종가와 실제 경제 뉴스를 읽고 관련 개념과 복습 문제를 공부해요.",
+  "marketStatus": [
+    {
+      "id": "kospi",
+      "name": "KOSPI",
+      "region": "kr",
+      "collection": "partial",
+      "crossCheck": "pending",
+      "expectedCloseAt": "2026-12-15T06:30:00+00:00",
+      "expectedAsOf": "2026-12-15",
+      "status": "single_source",
+      "message": "교차 검증 전",
+      "verificationReason": "invalid"
+    },
+    {
+      "id": "kosdaq",
+      "name": "KOSDAQ",
+      "region": "kr",
+      "collection": "partial",
+      "crossCheck": "pending",
+      "expectedCloseAt": "2026-12-15T06:30:00+00:00",
+      "expectedAsOf": "2026-12-15",
+      "status": "single_source",
+      "message": "교차 검증 전",
+      "verificationReason": "invalid"
+    },
+    {
+      "id": "sp500",
+      "name": "S&P 500",
+      "region": "us",
+      "collection": "unavailable",
+      "crossCheck": "pending",
+      "expectedCloseAt": "2026-12-15T21:00:00+00:00",
+      "expectedAsOf": "2026-12-15",
+      "status": "invalid",
+      "message": "수치 또는 기준일 검증을 통과하지 못했습니다"
+    },
+    {
+      "id": "nasdaq",
+      "name": "NASDAQ",
+      "region": "us",
+      "collection": "unavailable",
+      "crossCheck": "pending",
+      "expectedCloseAt": "2026-12-15T21:00:00+00:00",
+      "expectedAsOf": "2026-12-15",
+      "status": "invalid",
+      "message": "최신 거래일 검증 대기 · 수치 또는 기준일 검증을 통과하지 못했습니다"
+    }
+  ],
+  "firstPublishedAt": "2026-12-15T16:14:45.115812+00:00",
+  "closeSupplementedAt": "2026-12-16T10:03:21.022179+00:00",
+  "revision": 2
+}
