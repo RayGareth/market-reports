@@ -1,18 +1,18 @@
 {
-  "reportDate": "2026-12-15",
+  "reportDate": "2026-12-16",
   "indices": [
     {
       "id": "kospi",
       "name": "KOSPI",
       "region": "kr",
-      "asOf": "2026-12-15",
-      "previousAsOf": "2026-12-14",
-      "close": 5010.04,
-      "changePct": -2.36,
+      "asOf": "2026-12-16",
+      "previousAsOf": "2026-12-15",
+      "close": 5039.69,
+      "changePct": 0.59,
       "source": "https://finance.naver.com/sise/sise_index_day.naver?code=KOSPI",
       "sourceName": "네이버 금융",
-      "closeAt": "2026-12-15T06:30:00+00:00",
-      "collectedAt": "2026-12-15T16:14:48.592443+00:00",
+      "closeAt": "2026-12-16T06:30:00+00:00",
+      "collectedAt": "2026-12-16T18:52:07.750857+00:00",
       "verified": false,
       "validated": true,
       "verificationStatus": "pending"
@@ -21,14 +21,14 @@
       "id": "kosdaq",
       "name": "KOSDAQ",
       "region": "kr",
-      "asOf": "2026-12-15",
-      "previousAsOf": "2026-12-14",
-      "close": 740.52,
-      "changePct": 0.86,
+      "asOf": "2026-12-16",
+      "previousAsOf": "2026-12-15",
+      "close": 732.52,
+      "changePct": -1.08,
       "source": "https://finance.naver.com/sise/sise_index_day.naver?code=KOSDAQ",
       "sourceName": "네이버 금융",
-      "closeAt": "2026-12-15T06:30:00+00:00",
-      "collectedAt": "2026-12-15T16:14:49.296356+00:00",
+      "closeAt": "2026-12-16T06:30:00+00:00",
+      "collectedAt": "2026-12-16T18:52:08.356160+00:00",
       "verified": false,
       "validated": true,
       "verificationStatus": "pending"
@@ -74,11 +74,11 @@
       "region": "kr",
       "collection": "partial",
       "crossCheck": "pending",
-      "expectedCloseAt": "2026-12-15T06:30:00+00:00",
-      "expectedAsOf": "2026-12-15",
+      "expectedCloseAt": "2026-12-16T06:30:00+00:00",
+      "expectedAsOf": "2026-12-16",
       "status": "single_source",
       "message": "교차 검증 전",
-      "verificationReason": "invalid"
+      "verificationReason": "missing"
     },
     {
       "id": "kosdaq",
@@ -86,11 +86,11 @@
       "region": "kr",
       "collection": "partial",
       "crossCheck": "pending",
-      "expectedCloseAt": "2026-12-15T06:30:00+00:00",
-      "expectedAsOf": "2026-12-15",
+      "expectedCloseAt": "2026-12-16T06:30:00+00:00",
+      "expectedAsOf": "2026-12-16",
       "status": "single_source",
       "message": "교차 검증 전",
-      "verificationReason": "invalid"
+      "verificationReason": "missing"
     },
     {
       "id": "sp500",
@@ -117,7 +117,7 @@
       "verificationReason": "provider_error"
     }
   ],
-  "checkedAt": "2026-12-16T15:52:47.616409+00:00",
+  "checkedAt": "2026-12-16T18:52:04.600081+00:00",
   "lastVerifiedUs": [
     {
       "id": "nasdaq",
