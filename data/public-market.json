@@ -34,36 +34,20 @@
       "verificationStatus": "pending"
     },
     {
-      "id": "sp500",
-      "name": "S&P 500",
-      "region": "us",
-      "asOf": "2026-12-22",
-      "previousAsOf": "2026-12-21",
-      "close": 7318.07,
-      "changePct": -0.42,
-      "source": "https://finance.yahoo.com/quote/%5EGSPC/history/",
-      "sourceName": "Yahoo Finance",
-      "closeAt": "2026-12-22T21:00:00+00:00",
-      "collectedAt": "2026-12-23T03:00:34.382037+00:00",
-      "verified": false,
-      "validated": true,
-      "verificationStatus": "pending"
-    },
-    {
       "id": "nasdaq",
       "name": "NASDAQ",
       "region": "us",
-      "asOf": "2026-12-22",
-      "previousAsOf": "2026-12-21",
-      "close": 24745.98,
-      "changePct": -1.08,
+      "asOf": "2026-11-09",
+      "previousAsOf": "2026-11-06",
+      "close": 25253.14,
+      "changePct": 2.74,
+      "verified": true,
       "source": "https://finance.yahoo.com/quote/%5EIXIC/history/",
       "sourceName": "Yahoo Finance",
-      "closeAt": "2026-12-22T21:00:00+00:00",
-      "collectedAt": "2026-12-23T03:01:14.709742+00:00",
-      "verified": false,
-      "validated": true,
-      "verificationStatus": "pending"
+      "verificationSource": "https://fred.stlouisfed.org/series/NASDAQCOM",
+      "verificationSourceName": "FRED · 원자료 S&P DJI/Nasdaq",
+      "closeAt": "2026-11-09T21:00:00+00:00",
+      "verifiedAt": "2026-11-10T11:20:13.294985+00:00"
     }
   ],
   "distribution": [],
@@ -96,44 +80,24 @@
       "id": "sp500",
       "name": "S&P 500",
       "region": "us",
-      "collection": "partial",
+      "collection": "unavailable",
       "crossCheck": "pending",
       "expectedCloseAt": "2026-12-22T21:00:00+00:00",
       "expectedAsOf": "2026-12-22",
-      "status": "single_source",
-      "message": "교차 검증 전",
-      "verificationReason": "provider_error"
+      "status": "invalid",
+      "message": "수치 또는 기준일 검증을 통과하지 못했습니다"
     },
     {
       "id": "nasdaq",
       "name": "NASDAQ",
       "region": "us",
-      "collection": "partial",
+      "collection": "unavailable",
       "crossCheck": "pending",
       "expectedCloseAt": "2026-12-22T21:00:00+00:00",
       "expectedAsOf": "2026-12-22",
-      "status": "single_source",
-      "message": "교차 검증 전",
-      "verificationReason": "provider_error"
+      "status": "invalid",
+      "message": "최신 거래일 검증 대기 · 수치 또는 기준일 검증을 통과하지 못했습니다"
     }
   ],
-  "checkedAt": "2026-12-23T03:00:33.123316+00:00",
-  "lastVerifiedUs": [
-    {
-      "id": "nasdaq",
-      "name": "NASDAQ",
-      "region": "us",
-      "asOf": "2026-11-09",
-      "previousAsOf": "2026-11-06",
-      "close": 25253.14,
-      "changePct": 2.74,
-      "verified": true,
-      "source": "https://finance.yahoo.com/quote/%5EIXIC/history/",
-      "sourceName": "Yahoo Finance",
-      "verificationSource": "https://fred.stlouisfed.org/series/NASDAQCOM",
-      "verificationSourceName": "FRED · 원자료 S&P DJI/Nasdaq",
-      "closeAt": "2026-11-09T21:00:00+00:00",
-      "verifiedAt": "2026-11-10T11:20:13.294985+00:00"
-    }
-  ]
+  "checkedAt": "2026-12-23T12:04:59.029270+00:00"
 }
