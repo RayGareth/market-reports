@@ -8,6 +8,9 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      report_date: ${{ steps.observe.outputs.report_date }}
+      mode: ${{ steps.observe.outputs.mode }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,4 +20,17 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install -r requirements-public.txt
-      - run: python -m scripts.check_publication
+      - id: observe
+        run: python -m scripts.check_publication
+  recover:
+    needs: check
+    if: needs.check.outputs.mode != '' && github.ref == 'refs/heads/main'
+    permissions:
+      actions: read
+      contents: write
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/publish-study.yml
+    with:
+      report_date: ${{ needs.check.outputs.report_date }}
+      conditional_mode: ${{ needs.check.outputs.mode }}
