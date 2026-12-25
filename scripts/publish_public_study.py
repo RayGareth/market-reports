@@ -18,7 +18,7 @@ def git(repo, *args, check=True):
 
 def publish(repo, attempts=3, before_push=None, build_args=(), region=None, recover=False, news_date=None,
             auto_news=False, managed_kr=False, report_date=None, recover_before_close=False,
-            recover_then_today=False):
+            recover_then_today=False, conditional_mode=None):
     repo = Path(repo).resolve()
     target = None
     delayed_recovery = False
@@ -63,6 +63,9 @@ def publish(repo, attempts=3, before_push=None, build_args=(), region=None, reco
                         return head
                     state = publication_state(work, target.isoformat())
                     print(f"Publication {target}: pages={state}; mode={'recover' if target_recovery or delayed_recovery else 'daily'}")
+                    if conditional_mode and (state in {'current', 'unknown'}
+                                             or conditional_mode == 'pages' and state == 'no_manuscript'):
+                        return head
                     if morning_fallback and state == 'current':
                         return head
                     if state in {'stale', 'unknown'}:
@@ -149,6 +152,7 @@ if __name__ == '__main__':
     recovery.add_argument('--recover-before-close', action='store_true')
     parser.add_argument('--report-date', type=date.fromisoformat)
     parser.add_argument('--auto-news', action='store_true')
+    parser.add_argument('--conditional-mode', choices=('publish', 'pages'))
     args = parser.parse_args()
     if args.report_date and args.region != 'kr':
         parser.error('--report-date requires --region kr')
@@ -156,10 +160,14 @@ if __name__ == '__main__':
         parser.error('--recover-before-close requires the regular Korean publication path')
     if args.recover_then_today and (args.region != 'kr' or args.report_date):
         parser.error('--recover-then-today requires the scheduled Korean recovery path')
+    if args.conditional_mode and (args.region != 'kr' or args.report_date is None or args.recover
+                                  or args.recover_before_close or args.recover_then_today):
+        parser.error('--conditional-mode requires an explicit Korean report date and no recovery override')
     print('Published public revision:', publish(Path(__file__).resolve().parents[1],
                                                region=args.region, recover=args.recover or args.recover_then_today,
                                                news_date=args.news_date,
                                                auto_news=args.auto_news, managed_kr=args.region == 'kr',
                                                report_date=args.report_date,
                                                recover_before_close=args.recover_before_close,
-                                               recover_then_today=args.recover_then_today))
+                                               recover_then_today=args.recover_then_today,
+                                               conditional_mode=args.conditional_mode))

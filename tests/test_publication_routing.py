@@ -205,6 +205,21 @@ class PublicationRoutingTests(unittest.TestCase):
         self.assertEqual(select.call_count, 1)
         self.assertEqual([command[-2:] for command in attempts], [["--report-date", "2026-12-04"]] * 2)
 
+    def test_conditional_request_rechecks_main_and_skips_unneeded_writes(self):
+        day = date(2026, 12, 15)
+        for mode, state in (("publish", "current"), ("publish", "unknown"), ("pages", "no_manuscript")):
+            with (
+                self.subTest(mode=mode, state=state),
+                patch("scripts.refresh_public_market.select_kr_day", return_value=day) as select,
+                patch("scripts.check_publication.publication_state", return_value=state),
+                patch.object(publish_public_study, "git", return_value=SimpleNamespace(stdout="head")),
+                patch.object(publish_public_study.subprocess, "run", side_effect=AssertionError("collector started")),
+                patch.object(publish_public_study, "write_run_outputs") as output,
+            ):
+                publish_public_study.publish(".", region="kr", managed_kr=True, report_date=day, conditional_mode=mode)
+                self.assertEqual(select.call_args.kwargs["explicit"], day)
+                output.assert_not_called()
+
     def test_bundle_marker_alone_cannot_confirm_publication(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

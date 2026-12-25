@@ -1,5 +1,6 @@
 """Read-only observation of the domestic report on main and public Pages."""
 import json
+import os
 import re
 from datetime import datetime, time, timedelta
 from pathlib import Path
@@ -111,8 +112,7 @@ def check(root, day, fetch):
                for row in doc.get("indices", []))
 
 
-def main():
-    now = datetime.now(KST)
+def observe(now):
     day = target_date(now)
     config = json.loads((ROOT / "config/market-sources.json").read_text())
     slot = datetime.combine(day, time(18, 50), KST)
@@ -140,6 +140,38 @@ def main():
     timing = ("confirmed by 19:00" if observed <= datetime.combine(day, time(19), KST)
               else "checked after deadline; first public time unknown")
     print(f"{day}: actual public report contains a domestic close; publicly visible at {observed.isoformat()}; {timing}")
+
+
+def recovery_request(root, now, fetch=download):
+    config = json.loads((root / "config/market-sources.json").read_text())
+    observed_day = target_date(now)
+    today = now.astimezone(KST).date()
+    completed, _, _ = session_close("XKRX", now, config["calendarReviewedThrough"])
+    for day in dict.fromkeys((observed_day, today)):
+        if day > completed:
+            continue
+        slot = min(now, datetime.combine(day, time(18, 50), KST))
+        if session_close("XKRX", slot, config["calendarReviewedThrough"])[0] != day:
+            continue
+        state = publication_state(root, day.isoformat(), fetch)
+        if state == "no_manuscript":
+            return day, "publish"
+        if state == "stale":
+            return day, "pages"
+        if state == "unknown":
+            return None
+    return None
+
+
+def main():
+    now = datetime.now(KST)
+    observe(now)
+    output = os.environ.get("GITHUB_OUTPUT")
+    if output and (request := recovery_request(ROOT, now)):
+        day, mode = request
+        print(f"{day}: conditional publication request; mode={mode}")
+        with Path(output).open("a", encoding="utf-8") as stream:
+            stream.write(f"report_date={day}\nmode={mode}\n")
 
 
 def report_pending(day, observed, reason):
