@@ -11,7 +11,7 @@ from unittest.mock import patch
 from scripts import publish_public_study
 from scripts.check_pages_bundle import MANIFEST, observe_bundle
 from scripts.check_publication import publication_state
-from scripts.refresh_public_market import select_kr_day
+from scripts.refresh_public_market import kr_close_ready_wait, select_kr_day
 from scripts.section02_news import KST
 
 
@@ -69,6 +69,7 @@ class PublicationRoutingTests(unittest.TestCase):
     def test_delayed_recovery_preserves_the_selected_date_for_pages_and_news(self):
         previous = date(2026, 12, 9)
         with (
+            patch("scripts.refresh_public_market.kr_close_ready_wait", return_value=0),
             patch("scripts.refresh_public_market.select_kr_day", side_effect=[None, previous]) as select,
             patch("scripts.check_publication.publication_state", return_value="stale") as public_state,
             patch.object(publish_public_study, "git", return_value=SimpleNamespace(stdout="current-head")),
@@ -83,6 +84,67 @@ class PublicationRoutingTests(unittest.TestCase):
             self.assertEqual(public_state.call_args.args[1], previous.isoformat())
             self.assertEqual(dict(line.split("=", 1) for line in output.read_text().splitlines()),
                              {"delayed_recovery": "true", "pages_only": "true", "report_date": "2026-12-09"})
+
+    def test_waits_only_near_the_reviewed_calendar_close(self):
+        root = Path(__file__).resolve().parents[1]
+        close = datetime(2026, 12, 15, 15, 30, tzinfo=KST)
+        ready = close + timedelta(minutes=30)
+        for now, expected in (
+            (close - timedelta(seconds=1), 0),
+            (ready - timedelta(seconds=181), 0),
+            (ready - timedelta(seconds=180), 180),
+            (ready - timedelta(seconds=32), 32),
+            (ready, 0),
+            (datetime(2026, 12, 25, 15, 59, tzinfo=KST), 0),
+        ):
+            with self.subTest(now=now):
+                self.assertEqual(kr_close_ready_wait(root, now), expected)
+
+    def test_scheduled_evening_run_reselects_after_waiting(self):
+        near_ready = datetime(2026, 12, 15, 15, 59, 28, tzinfo=KST)
+        ready = near_ready + timedelta(seconds=32)
+        with (
+            patch.object(publish_public_study, "datetime") as clock,
+            patch("scripts.refresh_public_market.kr_close_ready_wait", return_value=32),
+            patch.object(publish_public_study, "sleep") as sleep,
+            patch("scripts.refresh_public_market.select_kr_day", return_value=ready.date()) as select,
+            patch("scripts.check_publication.publication_state", return_value="stale"),
+            patch.object(publish_public_study, "git", return_value=SimpleNamespace(stdout="head")),
+        ):
+            clock.now.side_effect = [near_ready, ready]
+            publish_public_study.publish(".", region="kr", managed_kr=True, recover_before_close=True)
+            sleep.assert_called_once_with(32)
+            self.assertEqual(select.call_args.args[1], ready)
+
+    def test_delayed_morning_uses_today_after_prior_recovery_is_a_noop(self):
+        prior, today = date(2026, 12, 15), date(2026, 12, 16)
+        no_op = SimpleNamespace(returncode=0, stdout="")
+        with (
+            patch("scripts.refresh_public_market.select_kr_day", side_effect=[prior, today]),
+            patch("scripts.check_publication.publication_state", side_effect=["current", "no_manuscript",
+                                                                            "no_manuscript"]),
+            patch.object(publish_public_study, "git", return_value=SimpleNamespace(stdout="head", returncode=0)),
+            patch.object(publish_public_study.subprocess, "run", return_value=no_op) as run,
+        ):
+            publish_public_study.publish(".", region="kr", managed_kr=True, recover=True, recover_then_today=True)
+            commands = [call.args[0][2:] for call in run.call_args_list]
+            self.assertEqual(commands, [
+                ["--region", "kr", "--recover", "--report-date", prior.isoformat()],
+                ["--region", "kr", "--report-date", today.isoformat()],
+            ])
+
+    def test_delayed_morning_prior_pages_repair_takes_precedence(self):
+        with (
+            patch("scripts.refresh_public_market.select_kr_day", return_value=date(2026, 12, 15)) as select,
+            patch("scripts.check_publication.publication_state", return_value="stale"),
+            patch.object(publish_public_study, "git", return_value=SimpleNamespace(stdout="head")),
+            patch.object(publish_public_study, "write_run_outputs") as output,
+            patch.object(publish_public_study.subprocess, "run", side_effect=AssertionError("collector started")),
+        ):
+            publish_public_study.publish(".", region="kr", managed_kr=True, recover=True, recover_then_today=True)
+            self.assertEqual(select.call_count, 1)
+            output.assert_called_once_with("MARKET_DAILY_REPORT_DATE=2026-12-15", "kr", False,
+                                           changed=False, pages_only=True)
 
     def test_public_probe_distinguishes_missing_stale_and_unobservable(self):
         with tempfile.TemporaryDirectory() as tmp:
