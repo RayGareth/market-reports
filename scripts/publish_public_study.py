@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 from datetime import date, datetime, timezone
 from pathlib import Path
+from time import sleep
 
 OUTPUTS = ['content/daily', 'reports/daily', 'reports/index.json', 'reports/latest.html', 'data/public-market.json']
 
@@ -16,18 +17,22 @@ def git(repo, *args, check=True):
     return result
 
 def publish(repo, attempts=3, before_push=None, build_args=(), region=None, recover=False, news_date=None,
-            auto_news=False, managed_kr=False, report_date=None, recover_before_close=False):
+            auto_news=False, managed_kr=False, report_date=None, recover_before_close=False,
+            recover_then_today=False):
     repo = Path(repo).resolve()
     target = None
     delayed_recovery = False
+    target_recovery = recover
+    morning_fallback = False
+    attempt = 0
     if managed_kr:
         if __package__:
-            from .refresh_public_market import select_kr_day
+            from .refresh_public_market import kr_close_ready_wait, select_kr_day
             from .check_publication import publication_state
         else:
-            from refresh_public_market import select_kr_day
+            from refresh_public_market import kr_close_ready_wait, select_kr_day
             from check_publication import publication_state
-    for attempt in range(attempts):
+    while attempt < attempts:
         git(repo, 'fetch', 'origin', 'main')
         head = git(repo, 'rev-parse', 'FETCH_HEAD').stdout.strip()
         with tempfile.TemporaryDirectory(prefix='market-public-') as tmp:
@@ -35,19 +40,31 @@ def publish(repo, attempts=3, before_push=None, build_args=(), region=None, reco
             git(repo, 'worktree', 'add', '--detach', str(work), head)
             try:
                 if managed_kr:
-                    if attempt == 0:
+                    if target is None:
                         now = datetime.now(timezone.utc)
-                        target = select_kr_day(work, now, recover=recover, explicit=report_date)
+                        if recover_before_close:
+                            delay = kr_close_ready_wait(work, now)
+                            if delay:
+                                print(f"Publication: waiting {delay:.1f}s for Korean close readiness")
+                                sleep(delay)
+                                now = datetime.now(timezone.utc)
+                        target = select_kr_day(work, now, recover=target_recovery, explicit=report_date)
                         if target is None and recover_before_close:
                             target = select_kr_day(work, now, recover=True, missing_only=True)
                             delayed_recovery = target is not None
                             if delayed_recovery:
                                 write_run_outputs("", region, False, changed=False, delayed_recovery=True)
+                        if target is None and recover_then_today:
+                            target = select_kr_day(work, now)
+                            target_recovery = False
+                            morning_fallback = True
                     if target is None:
                         print("Publication: no completed session for this run's role")
                         return head
                     state = publication_state(work, target.isoformat())
-                    print(f"Publication {target}: pages={state}; mode={'recover' if recover or delayed_recovery else 'daily'}")
+                    print(f"Publication {target}: pages={state}; mode={'recover' if target_recovery or delayed_recovery else 'daily'}")
+                    if morning_fallback and state == 'current':
+                        return head
                     if state in {'stale', 'unknown'}:
                         # The shared Pages job rechecks the latest main snapshot under its lock.
                         write_run_outputs(f'MARKET_DAILY_REPORT_DATE={target}', region, False,
@@ -59,7 +76,7 @@ def publish(repo, attempts=3, before_push=None, build_args=(), region=None, reco
                         command.append('--auto-news')
                 elif region:
                     command = ['scripts/refresh_public_market.py', '--region', region]
-                    if recover and region == 'kr':
+                    if target_recovery and region == 'kr':
                         command.append('--recover')
                     if target is not None:
                         command.extend(('--report-date', target.isoformat()))
@@ -76,6 +93,14 @@ def publish(repo, attempts=3, before_push=None, build_args=(), region=None, reco
                 if outputs:
                     git(work, 'add', '--', *outputs)
                 if git(work, 'diff', '--cached', '--quiet', check=False).returncode == 0:
+                    if recover_then_today and target_recovery and state == 'current':
+                        today = select_kr_day(work, datetime.now(timezone.utc))
+                        if today is not None and publication_state(work, today.isoformat()) == 'no_manuscript':
+                            print(f"Publication {today}: opening today's slot after prior recovery made no changes")
+                            target = today
+                            target_recovery = False
+                            morning_fallback = True
+                            continue
                     write_run_outputs(result.stdout, region, auto_news, changed=False)
                     return head
                 message = 'Revise public study news' if news_date else (
@@ -88,6 +113,7 @@ def publish(repo, attempts=3, before_push=None, build_args=(), region=None, reco
                 if git(work, 'push', 'origin', 'HEAD:refs/heads/main', check=False).returncode == 0:
                     write_run_outputs(result.stdout, region, auto_news, changed=True)
                     return git(work, 'rev-parse', 'HEAD').stdout.strip()
+                attempt += 1
             finally:
                 git(repo, 'worktree', 'remove', '--force', str(work), check=False)
     raise RuntimeError('Publication could not fast-forward; existing remote reports are preserved')
@@ -117,17 +143,23 @@ if __name__ == '__main__':
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--region', choices=('kr', 'us'))
     mode.add_argument('--news-date', type=date.fromisoformat)
-    parser.add_argument('--recover', action='store_true')
+    recovery = parser.add_mutually_exclusive_group()
+    recovery.add_argument('--recover', action='store_true')
+    recovery.add_argument('--recover-then-today', action='store_true')
+    recovery.add_argument('--recover-before-close', action='store_true')
     parser.add_argument('--report-date', type=date.fromisoformat)
-    parser.add_argument('--recover-before-close', action='store_true')
     parser.add_argument('--auto-news', action='store_true')
     args = parser.parse_args()
     if args.report_date and args.region != 'kr':
         parser.error('--report-date requires --region kr')
-    if args.recover_before_close and (args.region != 'kr' or args.recover or args.report_date):
+    if args.recover_before_close and (args.region != 'kr' or args.report_date):
         parser.error('--recover-before-close requires the regular Korean publication path')
+    if args.recover_then_today and (args.region != 'kr' or args.report_date):
+        parser.error('--recover-then-today requires the scheduled Korean recovery path')
     print('Published public revision:', publish(Path(__file__).resolve().parents[1],
-                                               region=args.region, recover=args.recover, news_date=args.news_date,
+                                               region=args.region, recover=args.recover or args.recover_then_today,
+                                               news_date=args.news_date,
                                                auto_news=args.auto_news, managed_kr=args.region == 'kr',
                                                report_date=args.report_date,
-                                               recover_before_close=args.recover_before_close))
+                                               recover_before_close=args.recover_before_close,
+                                               recover_then_today=args.recover_then_today))

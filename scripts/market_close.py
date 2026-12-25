@@ -33,6 +33,7 @@ MESSAGES = {
     'single_source':'확정 종가 · 단일 출처 검증 · 교차 검증 대기',
 }
 PUBLIC_PENDING = '교차 검증 전'
+CLOSE_READY_GRACE = timedelta(minutes=30)
 
 def session_close(calendar_name, now, reviewed_through):
     import exchange_calendars as xc
@@ -43,7 +44,7 @@ def session_close(calendar_name, now, reviewed_through):
         raise ValueError('Calendar review expired')
     start = (now - timedelta(days=45)).date().isoformat()
     calendar = xc.get_calendar(calendar_name, start=start, end=reviewed_through)
-    ready = calendar.schedule[calendar.schedule['close'] <= pd.Timestamp(now - timedelta(minutes=30))]
+    ready = calendar.schedule[calendar.schedule['close'] <= pd.Timestamp(now - CLOSE_READY_GRACE)]
     if len(ready) < 2:
         raise ValueError('Insufficient completed sessions')
     return ready.index[-1].date(), ready.index[-2].date(), ready["close"].iloc[-1].to_pydatetime()

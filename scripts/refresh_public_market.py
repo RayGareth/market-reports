@@ -12,12 +12,12 @@ try:
     from . import news_learning
     from .build_public_reports import build, make_doc, validate
     from .section02_news import KST, LAST_SLOT
-    from .market_close import INSTRUMENTS, MESSAGES, collect_region, session_close
+    from .market_close import CLOSE_READY_GRACE, INSTRUMENTS, MESSAGES, collect_region, session_close
 except ImportError:
     import news_learning
     from build_public_reports import build, make_doc, validate
     from section02_news import KST, LAST_SLOT
-    from market_close import INSTRUMENTS, MESSAGES, collect_region, session_close
+    from market_close import CLOSE_READY_GRACE, INSTRUMENTS, MESSAGES, collect_region, session_close
 
 ROOT = Path(__file__).resolve().parents[1]
 DISPLAY_STATES = {"verified", "single_source"}
@@ -390,6 +390,14 @@ def update_recovered_kr_dashboard(path, snapshot, study, day, now):
     print(f"Publication {day}: dashboard reconciled with recovered Korean closes")
 
 
+def kr_close_ready_wait(root, now):
+    today = now.astimezone(KST).date()
+    config = json.loads((root / "config/market-sources.json").read_text())
+    completed, _, close = session_close("XKRX", now + CLOSE_READY_GRACE, config["calendarReviewedThrough"])
+    remaining = (close + CLOSE_READY_GRACE - now).total_seconds()
+    return remaining if completed == today and close <= now and 0 < remaining <= 180 else 0
+
+
 def select_kr_day(root, now, *, recover=False, explicit=None, missing_only=False):
     """Choose one completed session for this invocation, without assuming its cron date."""
     today = now.astimezone(KST).date()
@@ -398,7 +406,7 @@ def select_kr_day(root, now, *, recover=False, explicit=None, missing_only=False
         raise ValueError(f"Korean session outside this run's role: {explicit}")
     if missing_only:
         # Detect the market close without the existing 30-minute quote readiness buffer.
-        closed_today = session_close("XKRX", now + timedelta(minutes=30),
+        closed_today = session_close("XKRX", now + CLOSE_READY_GRACE,
                                      config["calendarReviewedThrough"])[0] == today
         if closed_today:
             return None
