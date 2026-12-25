@@ -34,3 +34,15 @@ jobs:
     with:
       report_date: ${{ needs.check.outputs.report_date }}
       conditional_mode: ${{ needs.check.outputs.mode }}
+  news:
+    needs: [check, recover]
+    if: >-
+      ${{ !cancelled() && needs.check.result == 'success' &&
+          (needs.recover.result == 'success' || needs.recover.result == 'skipped') &&
+          github.ref == 'refs/heads/main' }}
+    permissions:
+      actions: read
+      contents: write
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/publish-reviewed-news.yml

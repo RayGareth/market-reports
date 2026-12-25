@@ -91,34 +91,15 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.publish.result == 'success' &&
           (needs.deploy.result == 'success' || needs.deploy.result == 'skipped') &&
-          needs.publish.outputs.report_date != '' && github.event_name == 'schedule' &&
-          (github.event.schedule == '37 9 * * 1-5' || github.event.schedule == '40 22 * * 1-5' ||
-           needs.publish.outputs.delayed_recovery == 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      changed: ${{ steps.revise.outputs.changed }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-      - name: Append reviewed news and lessons
-        id: revise
-        env:
-          MARKET_REPORT_DATE: ${{ needs.publish.outputs.report_date }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          python3 scripts/publish_public_study.py --news-date "$MARKET_REPORT_DATE" --auto-news
-  deploy-news:
-    if: vars.MARKET_PAGES_DEPLOY == 'true' && needs.news.outputs.changed == 'true'
-    needs: [publish, news]
+          github.event_name == 'schedule' && inputs.conditional_mode == '' &&
+          github.ref == 'refs/heads/main' }}
     permissions:
       actions: read
-      contents: read
+      contents: write
       pages: write
       id-token: write
-    uses: ./.github/workflows/deploy-study-pages.yml
+    uses: ./.github/workflows/publish-reviewed-news.yml
     with:
-      purpose: news
-      report_date: ${{ needs.publish.outputs.report_date }}
+      report_date: ${{ (github.event.schedule == '37 9 * * 1-5' ||
+          github.event.schedule == '40 22 * * 1-5' ||
+          needs.publish.outputs.delayed_recovery == 'true') && needs.publish.outputs.report_date || '' }}
