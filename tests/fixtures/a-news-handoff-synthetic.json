@@ -1,0 +1,38 @@
+[
+  {
+    "source": "https://example.invalid/synthetic/a-news-handoff-20261226",
+    "sourceName": "합성 시험 자료 (실제 언론사 아님)",
+    "publishedAt": "2026-12-26T18:30:00+09:00",
+    "region": "kr",
+    "priority": 1,
+    "topic": "synthetic_capacity",
+    "eventId": "synthetic-a-news-handoff-20261226",
+    "title": "[합성 시험] 가상 공장의 생산능력과 실제 생산량",
+    "fact": "가상의 공장이 하루 100개를 생산할 수 있고 실제로 80개를 생산했다고 가정합니다. 실제 기업이나 보도와 무관합니다.",
+    "interpretation": "이 가정에서는 가동률이 80%입니다.",
+    "study": "생산능력과 실제 생산량의 차이를 구별합니다.",
+    "verified": false,
+    "learning": {
+      "lessons": [
+        {
+          "term": "가동률",
+          "meaning": "최대 생산능력 대비 실제 생산량의 비율입니다.",
+          "connection": "가상 공장의 생산능력 100개와 실제 생산량 80개를 비교합니다.",
+          "example": "하루 100개 중 80개를 생산하면 가동률은 80%입니다."
+        }
+      ],
+      "quizzes": [
+        {
+          "term": "가동률",
+          "question": "가상 공장의 생산능력이 100개이고 실제 생산량이 80개이면 가동률은 얼마일까요?",
+          "options": [
+            "80%",
+            "100%"
+          ],
+          "answer": 0,
+          "explanation": "80을 100으로 나누어 100을 곱하면 80%입니다."
+        }
+      ]
+    }
+  }
+]
