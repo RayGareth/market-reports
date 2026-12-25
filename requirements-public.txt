@@ -1,2 +1,0 @@
--r requirements-market.txt
-exchange-calendars==4.11.3
