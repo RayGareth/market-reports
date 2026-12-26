@@ -1,0 +1,52 @@
+name: Publish reviewed economic learning
+on:
+  workflow_call:
+    inputs:
+      report_date:
+        description: Optional original scheduled news target
+        type: string
+        default: ''
+permissions:
+  contents: write
+concurrency:
+  group: market-daily-reviewed-news
+  cancel-in-progress: false
+  queue: max
+jobs:
+  news:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      changed: ${{ steps.revise.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements-public.txt
+      - name: Append reviewed news and lessons
+        id: revise
+        env:
+          MARKET_REPORT_DATE: ${{ inputs.report_date }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -n "$MARKET_REPORT_DATE" ]; then
+            python -m scripts.publish_scheduled_news --report-date "$MARKET_REPORT_DATE"
+          else
+            python -m scripts.publish_scheduled_news
+          fi
+  deploy-news:
+    if: vars.MARKET_PAGES_DEPLOY == 'true' && needs.news.outputs.changed == 'true'
+    needs: news
+    permissions:
+      actions: read
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-study-pages.yml
+    with:
+      purpose: news

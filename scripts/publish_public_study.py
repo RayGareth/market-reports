@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Publish from fresh, disposable git worktrees; never rebase generated files."""
+import json
 import os
 import re
 import subprocess
@@ -18,7 +19,7 @@ def git(repo, *args, check=True):
 
 def publish(repo, attempts=3, before_push=None, build_args=(), region=None, recover=False, news_date=None,
             auto_news=False, managed_kr=False, report_date=None, recover_before_close=False,
-            recover_then_today=False, conditional_mode=None):
+            recover_then_today=False, conditional_mode=None, reviewed_rows=()):
     repo = Path(repo).resolve()
     target = None
     delayed_recovery = False
@@ -74,6 +75,12 @@ def publish(repo, attempts=3, before_push=None, build_args=(), region=None, reco
                                           changed=False, pages_only=True)
                         return head
                 if news_date is not None:
+                    if auto_news and reviewed_rows:
+                        # Worktree-local selection input only; OUTPUTS never includes config.
+                        config = work / 'config/reviewed-economic-news.json'
+                        existing = json.loads(config.read_text()) if config.exists() else []
+                        config.write_text(json.dumps([*existing, *reviewed_rows], ensure_ascii=False),
+                                          encoding='utf-8')
                     command = ['scripts/refresh_public_market.py', '--news-date', news_date.isoformat()]
                     if auto_news:
                         command.append('--auto-news')
