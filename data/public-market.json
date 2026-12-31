@@ -9,13 +9,14 @@
       "previousAsOf": "2026-12-29",
       "close": 5177.8,
       "changePct": -1.16,
-      "source": "https://finance.naver.com/sise/sise_index_day.naver?code=KOSPI",
-      "sourceName": "네이버 금융",
+      "source": "https://finance.yahoo.com/quote/%5EKS11/history/",
+      "sourceName": "Yahoo Finance",
       "closeAt": "2026-12-30T06:30:00+00:00",
-      "collectedAt": "2026-12-30T15:58:50.900110+00:00",
-      "verified": false,
-      "validated": true,
-      "verificationStatus": "pending"
+      "collectedAt": "2026-12-31T03:04:48.544068+00:00",
+      "verified": true,
+      "verificationSource": "https://finance.naver.com/sise/sise_index_day.naver?code=KOSPI",
+      "verificationSourceName": "네이버 금융",
+      "verifiedAt": "2026-12-31T03:04:49.738435+00:00"
     },
     {
       "id": "kosdaq",
@@ -25,13 +26,14 @@
       "previousAsOf": "2026-12-29",
       "close": 779.11,
       "changePct": 2.27,
-      "source": "https://finance.naver.com/sise/sise_index_day.naver?code=KOSDAQ",
-      "sourceName": "네이버 금융",
+      "source": "https://finance.yahoo.com/quote/%5EKQ11/history/",
+      "sourceName": "Yahoo Finance",
       "closeAt": "2026-12-30T06:30:00+00:00",
-      "collectedAt": "2026-12-30T15:58:51.895057+00:00",
-      "verified": false,
-      "validated": true,
-      "verificationStatus": "pending"
+      "collectedAt": "2026-12-31T03:04:50.004616+00:00",
+      "verified": true,
+      "verificationSource": "https://finance.naver.com/sise/sise_index_day.naver?code=KOSDAQ",
+      "verificationSourceName": "네이버 금융",
+      "verifiedAt": "2026-12-31T03:04:50.788473+00:00"
     },
     {
       "id": "sp500",
@@ -72,25 +74,23 @@
       "id": "kospi",
       "name": "KOSPI",
       "region": "kr",
-      "collection": "partial",
-      "crossCheck": "pending",
+      "collection": "complete",
+      "crossCheck": "passed",
       "expectedCloseAt": "2026-12-30T06:30:00+00:00",
       "expectedAsOf": "2026-12-30",
-      "status": "single_source",
-      "message": "교차 검증 전",
-      "verificationReason": "invalid"
+      "status": "verified",
+      "message": "확정 종가 · 교차 검증 완료"
     },
     {
       "id": "kosdaq",
       "name": "KOSDAQ",
       "region": "kr",
-      "collection": "partial",
-      "crossCheck": "pending",
+      "collection": "complete",
+      "crossCheck": "passed",
       "expectedCloseAt": "2026-12-30T06:30:00+00:00",
       "expectedAsOf": "2026-12-30",
-      "status": "single_source",
-      "message": "교차 검증 전",
-      "verificationReason": "invalid"
+      "status": "verified",
+      "message": "확정 종가 · 교차 검증 완료"
     },
     {
       "id": "sp500",
@@ -117,7 +117,7 @@
       "verificationReason": "provider_error"
     }
   ],
-  "checkedAt": "2026-12-30T15:58:46.726275+00:00",
+  "checkedAt": "2026-12-31T03:04:45.469282+00:00",
   "lastVerifiedUs": [
     {
       "id": "nasdaq",
